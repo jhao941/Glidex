@@ -248,7 +248,7 @@ public final class GestureCoordinator {
             }
             return
         case .idle, .trackingContacts:
-            if activeContactCount > 5 {
+            if activeContactCount > DirectTouchContactLimits.maximum {
                 _ = directTouchMapper.cancel()
                 cancelActive(reason: "Direct Touch contact limit exceeded")
                 inputOwner = nil

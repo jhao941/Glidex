@@ -113,7 +113,7 @@ public struct GestureReplayPlan: Equatable, Sendable {
     }
 
     private static func supportedContactCount(_ count: Int, intent: GestureIntent) -> Bool {
-        intent == .directTouch ? (1...5).contains(count) : (1...2).contains(count)
+        intent == .directTouch ? DirectTouchContactLimits.supports(count) : (1...2).contains(count)
     }
 }
 

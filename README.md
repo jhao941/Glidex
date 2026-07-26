@@ -9,8 +9,8 @@
 
 Glidex turns a Mac trackpad into multitouch input for a booted iPhone
 Simulator. It is a lightweight macOS menu bar app with Navigate, anchored
-Point/Edge input, one-to-five-finger Direct Touch, and gesture recording and
-replay.
+Point/Edge input, Direct Touch with one to ten contacts, and gesture recording
+and replay.
 
 Glidex supports both the legacy Simulator app and Xcode Device Hub. It uses
 undocumented Apple frameworks and trackpad APIs, so compatibility can change
@@ -19,7 +19,7 @@ between macOS and Xcode releases.
 ## Features
 
 - Trackpad navigation, pinch, rotation, click, long press, and drag
-- Direct Touch mapping for one to five physical contacts
+- Direct Touch mapping for one to ten physical contacts
 - Point and Edge modes with editable fixed anchors
 - Device Hub and legacy Simulator window tracking
 - Optional Simulator visibility and pointer constraints
@@ -97,8 +97,17 @@ pointer position inside the Simulator.
 ### Direct Touch
 
 Maps the trackpad surface to the Simulator screen. One physical finger becomes
-one Simulator contact, two fingers become two contacts, and so on up to five.
+one Simulator contact, two fingers become two contacts, and so on up to ten.
 Use `Control-Option-D` to switch between Direct Touch and the previous mode.
+
+The default ten-contact limit is conservative. In testing, an iPhone 17 Pro
+Simulator running iOS 27 beta 4 delivered up to twenty simultaneous contacts,
+but this is an environment-specific observation rather than a compatibility
+guarantee. To experiment with a higher limit, change both
+`DirectTouchContactLimits.maximum` in
+`Sources/GlidexCore/DirectTouchFramePlanner.swift` and
+`STMaximumDirectTouchContacts` in
+`Sources/CGlidexShim/IndigoMessageBuilder.m`, keeping the values in sync.
 
 ### Point and Edge
 

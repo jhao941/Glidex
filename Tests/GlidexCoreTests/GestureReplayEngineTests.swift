@@ -106,6 +106,35 @@ struct GestureReplayEngineTests {
         #expect(plan.steps.map { $0.event.snapshot.contacts.count } == [1, 2, 1, 1])
     }
 
+    @Test("Direct Touch replay accepts ten contacts and rejects eleven")
+    func directTouchContactLimit() throws {
+        let id = UUID()
+        let tenContacts = (1...10).map {
+            RecordedTouchContact(id: $0, x: Double($0) / 11, y: 0.5)
+        }
+        let validRecording = customRecording(id: id, events: [
+            directTouchEvent(id: id, time: 0, phase: .begin, contacts: tenContacts),
+            directTouchEvent(id: id, time: 0.1, phase: .end, contacts: tenContacts),
+        ])
+
+        let plan = try GestureReplayPlan(
+            recording: validRecording,
+            targetScreen: SimulatorPointSize(width: 200, height: 400)
+        )
+        #expect(plan.steps.map { $0.event.snapshot.contacts.count } == [10, 10])
+
+        let elevenContacts = tenContacts + [RecordedTouchContact(id: 11, x: 0.5, y: 0.75)]
+        let invalidRecording = customRecording(id: id, events: [
+            directTouchEvent(id: id, time: 0, phase: .begin, contacts: elevenContacts),
+        ])
+        #expect(throws: GestureReplayError.invalidEvent(0)) {
+            try GestureReplayPlan(
+                recording: invalidRecording,
+                targetScreen: SimulatorPointSize(width: 200, height: 400)
+            )
+        }
+    }
+
     @Test("engine preserves event timing and playback rate")
     func preservesTiming() async throws {
         let sink = ReplayEngineSink()

@@ -1,5 +1,13 @@
 import Foundation
 
+enum DirectTouchContactLimits {
+    static let maximum = 10
+
+    static func supports(_ count: Int) -> Bool {
+        (1...maximum).contains(count)
+    }
+}
+
 enum DirectTouchFramePlanner {
     static func begin(_ contacts: [TouchContactPoint]) -> [DirectTouchContact] {
         contacts.map { messageContact($0, phase: .down) }
@@ -16,7 +24,7 @@ enum DirectTouchFramePlanner {
         let added = Set(next.keys).subtracting(previous.keys)
         let allIdentifiers = retained.union(removed).union(added)
 
-        if allIdentifiers.count <= 5 {
+        if allIdentifiers.count <= DirectTouchContactLimits.maximum {
             return [allIdentifiers.sorted().compactMap { identifier in
                 if let contact = next[identifier] {
                     return messageContact(contact, phase: added.contains(identifier) ? .down : .move)

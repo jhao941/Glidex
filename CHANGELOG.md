@@ -2,6 +2,16 @@
 
 All notable changes to Glidex will be documented in this file.
 
+## 0.2.1 - 2026-07-26
+
+- Increase the default Direct Touch limit from five to ten contacts, including
+  recording and replay validation.
+- Document the environment-specific observation that an iPhone 17 Pro
+  Simulator running iOS 27 beta 4 delivered up to twenty simultaneous contacts,
+  and identify the limits to change for further experiments.
+- Improve release preflight behavior and disk image compatibility across macOS
+  tool versions.
+
 ## 0.2.0 - 2026-07-17
 
 - Follow the focused Simulator or Device Hub window across different booted

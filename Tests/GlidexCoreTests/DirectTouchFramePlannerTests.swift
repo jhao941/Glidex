@@ -17,19 +17,19 @@ struct DirectTouchFramePlannerTests {
         #expect(frames[0][1].point.x == 25)
     }
 
-    @Test("replacing a contact at five-finger capacity uses release then addition frames")
+    @Test("replacing a contact at ten-contact capacity uses release then addition frames")
     func replacementAtCapacity() {
-        let previous = (1...5).map { contact($0, x: CGFloat($0 * 10)) }
-        let next = (2...6).map { contact($0, x: CGFloat($0 * 10)) }
+        let previous = (1...10).map { contact($0, x: CGFloat($0 * 10)) }
+        let next = (2...11).map { contact($0, x: CGFloat($0 * 10)) }
 
         let frames = DirectTouchFramePlanner.update(from: previous, to: next)
 
         #expect(frames.count == 2)
-        #expect(frames[0].count == 5)
+        #expect(frames[0].count == 10)
         #expect(frames[0].first?.identifier == 1)
         #expect(frames[0].first?.phase == .up)
-        #expect(frames[1].count == 5)
-        #expect(frames[1].last?.identifier == 6)
+        #expect(frames[1].count == 10)
+        #expect(frames[1].last?.identifier == 11)
         #expect(frames[1].last?.phase == .down)
     }
 

@@ -9,6 +9,7 @@ static const unsigned int STButtonEventTypeDown = 0x1;
 static const unsigned int STButtonEventTypeUp = 0x2;
 static const unsigned int STTouchTarget = 0x32;
 static const size_t STIndigoPayloadSize = 0xA0;
+static const size_t STMaximumDirectTouchContacts = 10;
 static const size_t STSingleTouchMessageSize = offsetof(IndigoMessage, payload) + (STIndigoPayloadSize * 2);
 static STIndigoMessageForMouseNSEventFunc STMouseFactory = NULL;
 static STIndigoMessageForTrackpadEventFunc STTrackpadFactory = NULL;
@@ -127,9 +128,9 @@ void *st_create_indigo_two_finger_touch_message(CGPoint finger1, CGPoint finger2
 }
 
 void *st_create_indigo_direct_touch_message(const CGPoint *points, const uint32_t *identifiers, const uint8_t *phases, size_t contactCount, CGSize screenPointSize, size_t *messageSizeOut, const char **errorOut) {
-    if (contactCount < 1 || contactCount > 5 || points == NULL || identifiers == NULL || phases == NULL) {
+    if (contactCount < 1 || contactCount > STMaximumDirectTouchContacts || points == NULL || identifiers == NULL || phases == NULL) {
         if (errorOut != NULL) {
-            *errorOut = strdup("direct touch requires between one and five contacts");
+            *errorOut = strdup("direct touch requires between one and ten contacts");
         }
         return NULL;
     }

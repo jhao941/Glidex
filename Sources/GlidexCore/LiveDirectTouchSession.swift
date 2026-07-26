@@ -78,7 +78,7 @@ public final class LiveDirectTouchSession: @unchecked Sendable {
     }
 
     private func supports(_ contacts: [TouchContactPoint]) -> Bool {
-        guard (1...5).contains(contacts.count) else {
+        guard DirectTouchContactLimits.supports(contacts.count) else {
             logger.warn("live Direct Touch unsupported contact count=\(contacts.count)")
             return false
         }
