@@ -7,6 +7,8 @@
 
 #import <Foundation/Foundation.h>
 
+#include <stddef.h>
+
 #pragma pack(push, 4)
 
 /**
@@ -108,3 +110,8 @@ enum {
 };
 
 #pragma pack(pop)
+
+_Static_assert(sizeof(IndigoTouch) == 0x70, "IndigoTouch wire layout changed");
+_Static_assert(sizeof(IndigoPayload) == 0x90, "IndigoPayload wire layout changed");
+_Static_assert(sizeof(IndigoMessage) == 0xB0, "IndigoMessage wire layout changed");
+_Static_assert(offsetof(IndigoMessage, payload) == 0x20, "IndigoMessage payload offset changed");

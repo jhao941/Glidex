@@ -43,7 +43,7 @@ let package = Package(
         ),
         .testTarget(
             name: "GlidexCoreTests",
-            dependencies: ["GlidexCore"],
+            dependencies: ["CGlidexShim", "GlidexCore"],
             resources: [.process("Fixtures")]
         ),
     ]
