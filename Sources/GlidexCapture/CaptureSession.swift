@@ -40,12 +40,6 @@ final class CaptureSession {
         let loops: Bool
     }
 
-    private enum RawInputAdmission: Equatable {
-        case idle
-        case allowed
-        case blocked
-    }
-
     private static let fallbackSimulatorSize = SimulatorPointSize(width: 402, height: 874)
 
     private let logger: Logger
@@ -63,8 +57,8 @@ final class CaptureSession {
 
     private var rawTouchStream: MultitouchSupportRawTouchStream?
     private var rawStreamGeneration = 0
-    private var awaitsTouchRelease = false
-    private var physicalActiveContactCount = 0
+    private let rawTouchIngress = RawTouchIngressTracker()
+    private var rawTouchAdmission = RawTouchAdmissionMachine()
     private var retryTimer: Timer?
     private var stateObserver: UUID?
     private var selectedTarget: SimulatorTarget?
@@ -81,7 +75,6 @@ final class CaptureSession {
     private var localModifierMonitor: Any?
     private var globalShortcutMonitor: Any?
     private var localShortcutMonitor: Any?
-    private var rawInputAdmission: RawInputAdmission = .idle
     private var replayRequest: ReplayRequest?
     private(set) var availableSimulators: [BootedSimulatorRecord] = []
     private(set) var automationState: CaptureAutomationState {
@@ -302,9 +295,9 @@ final class CaptureSession {
         }
 
         coordinator.cancelAll(reason: "gesture replay started")
+        retireRawTouchSequence(.replayStarted)
         state.setOptionAnchorAvailability(.inactive)
         state.clearIndicators()
-        rawInputAdmission = .blocked
         automationState = .replaying(stored.recording.name)
         replayRequest = ReplayRequest(
             stored: stored,
@@ -316,7 +309,7 @@ final class CaptureSession {
             logger.info("gesture replay started name=\(stored.recording.name) events=\(stored.recording.events.count)")
         } catch {
             replayRequest = nil
-            rawInputAdmission = .idle
+            retireRawTouchSequence(.replayEnded)
             automationState = .idle(hasRecording: true)
             throw error
         }
@@ -367,7 +360,9 @@ final class CaptureSession {
 
     private func configureCallbacks() {
         overlay.onInputDeactivated = { [weak self] in
-            self?.coordinator.cancelAll(reason: "overlay input deactivated")
+            guard let self else { return }
+            coordinator.cancelAll(reason: "overlay input deactivated")
+            retireRawTouchSequence(.overlayInputDeactivated)
         }
         overlay.onMouseDown = { [weak self] point in
             guard let self, canInjectInput else { return }
@@ -408,8 +403,15 @@ final class CaptureSession {
 
     private func apply(_ snapshot: GlidexAppSnapshot) {
         overlay.setFollowsHostOcclusion(snapshot.preferences.requiresPointerOverSimulator)
+        let previousMode = coordinator.mode
+        let previousAnchorLock = coordinator.isAnchorLocked
         coordinator.setMode(snapshot.preferences.inputMode)
         coordinator.setAnchorLocked(snapshot.anchorLockState == .locked)
+        if coordinator.mode != previousMode {
+            retireRawTouchSequence(.inputModeChanged)
+        } else if coordinator.isAnchorLocked != previousAnchorLock {
+            retireRawTouchSequence(.anchorLockChanged)
+        }
         refreshAnchorIndicator()
         refreshOptionPreview()
 
@@ -428,8 +430,10 @@ final class CaptureSession {
             attemptAttach(promptForAccessibility: true)
         } else if enteredCalibration {
             coordinator.cancelAll(reason: "calibration started")
+            retireRawTouchSequence(.calibrationStarted)
             windowTracker.stop()
         } else if exitedCalibration {
+            retireRawTouchSequence(.calibrationEnded)
             resumeAfterCalibration()
         }
     }
@@ -530,6 +534,7 @@ final class CaptureSession {
                 tracked,
                 nativeTarget: target,
                 reason: "Simulator attached",
+                inputBoundary: nil,
                 activate: false
             )
             guard startRawTouchStream() else { return }
@@ -547,24 +552,20 @@ final class CaptureSession {
         guard rawTouchStream == nil else { return true }
         rawStreamGeneration += 1
         let generation = rawStreamGeneration
+        rawTouchIngress.beginStream(generation: generation)
+        let ingress = rawTouchIngress
         let stream = MultitouchSupportRawTouchStream(logger: logger) { [weak self] frame in
+            guard let observation = ingress.observe(frame, generation: generation) else { return }
             DispatchQueue.main.async {
                 guard let self,
-                      self.rawStreamGeneration == generation else { return }
-                self.physicalActiveContactCount = frame.contacts.filter(\.isActive).count
-                guard self.canInjectInput else { return }
-                if self.awaitsTouchRelease {
-                    if frame.contacts.isEmpty { self.awaitsTouchRelease = false }
-                    return
-                }
-                self.handleRawFrameWithAdmission(frame)
+                      self.rawStreamGeneration == generation,
+                      ingress.isCurrent(observation) else { return }
+                self.handleRawTouchFrame(frame)
             }
         }
         do {
             try stream.start(source: .default, mode: 0)
             rawTouchStream = stream
-            awaitsTouchRelease = false
-            physicalActiveContactCount = 0
             return true
         } catch {
             fail(.multitouchUnavailable(String(describing: error)), retry: true)
@@ -658,6 +659,7 @@ final class CaptureSession {
                 target = prepared.target
                 preparedTarget = prepared
                 coordinator.prepareForDeviceChange()
+                retireRawTouchSequence(.deviceChanged)
                 state.resetAnchorLockForAttachment()
             }
 
@@ -666,7 +668,8 @@ final class CaptureSession {
             applyTrackedTarget(
                 tracked,
                 nativeTarget: target,
-                reason: isSameDevice ? "Display host focus changed" : "Focused Simulator device changed"
+                reason: isSameDevice ? "Display host focus changed" : "Focused Simulator device changed",
+                inputBoundary: isSameDevice ? .displayHostChanged : nil
             )
             startWindowTracking(for: target, hostTarget: tracked)
             if let preparedTarget {
@@ -731,7 +734,8 @@ final class CaptureSession {
             applyTrackedTarget(
                 tracked,
                 nativeTarget: expectedTarget,
-                reason: "Simulator geometry changed"
+                reason: "Simulator geometry changed",
+                inputBoundary: .geometryChanged
             )
         }
     }
@@ -740,6 +744,7 @@ final class CaptureSession {
         _ tracked: SimulatorWindowTracker.Target,
         nativeTarget: SimulatorTarget,
         reason: String,
+        inputBoundary: RawTouchAdmissionMachine.Boundary?,
         activate: Bool = true
     ) {
         let profileKey = CalibrationProfileKey(
@@ -767,8 +772,10 @@ final class CaptureSession {
             return
         }
 
-        coordinator.cancelAll(reason: reason)
-        awaitsTouchRelease = true
+        if let inputBoundary {
+            coordinator.cancelAll(reason: reason)
+            retireRawTouchSequence(inputBoundary)
+        }
         selectedTarget = orientedTarget
         lastTrackedFrame = tracked.frame
         lastHostTarget = tracked
@@ -849,10 +856,12 @@ final class CaptureSession {
         state.clearIndicators()
         rawTouchStream?.stop()
         rawTouchStream = nil
+        let ingressFence = rawTouchIngress.endStream(generation: rawStreamGeneration)
         rawStreamGeneration += 1
-        awaitsTouchRelease = false
-        physicalActiveContactCount = 0
-        rawInputAdmission = .idle
+        rawTouchAdmission.retire(
+            .streamStopped,
+            activeContactCount: ingressFence.activeContactCount
+        )
         windowTracker.stop()
     }
 
@@ -898,8 +907,7 @@ final class CaptureSession {
             }
         }
         replayRequest = nil
-        rawInputAdmission = .idle
-        awaitsTouchRelease = physicalActiveContactCount > 0
+        retireRawTouchSequence(.replayEnded)
         automationState = .idle(hasRecording: hasStoredRecording)
         switch outcome {
         case .completed:
@@ -921,24 +929,29 @@ final class CaptureSession {
         CGEventSource.flagsState(.combinedSessionState).contains(.maskAlternate)
     }
 
-    private func handleRawFrameWithAdmission(_ frame: RawTouchFrame) {
-        let activeContactCount = frame.contacts.filter(\.isActive).count
-        switch rawInputAdmission {
-        case .idle:
-            if activeContactCount >= state.snapshot.preferences.inputMode.rawInputStartContactCount {
-                rawInputAdmission = allowsNewInputAtPointer() ? .allowed : .blocked
-            }
-            if rawInputAdmission != .blocked {
-                coordinator.handleRawFrame(frame)
-            }
-        case .allowed:
+    private func handleRawTouchFrame(_ frame: RawTouchFrame) {
+        let action = rawTouchAdmission.consume(
+            frame,
+            inputAvailable: canInjectInput,
+            startThreshold: state.snapshot.preferences.inputMode.rawInputStartContactCount,
+            authorizeStart: allowsNewInputAtPointer
+        )
+        switch action {
+        case .forward:
             coordinator.handleRawFrame(frame)
-        case .blocked:
+        case .ignore:
             break
+        case .cancelAndIgnore:
+            coordinator.cancelAll(reason: "raw touch sequence suppressed")
         }
-        if activeContactCount == 0 {
-            rawInputAdmission = .idle
-        }
+    }
+
+    private func retireRawTouchSequence(_ boundary: RawTouchAdmissionMachine.Boundary) {
+        let ingressFence = rawTouchIngress.fence()
+        rawTouchAdmission.retire(
+            boundary,
+            activeContactCount: ingressFence.activeContactCount
+        )
     }
 
     private func allowsNewInputAtPointer() -> Bool {
