@@ -17,6 +17,14 @@ let package = Package(
             publicHeadersPath: "include"
         ),
         .target(
+            name: "SimulatorHIDClientTestSupport",
+            path: "Tests/SimulatorHIDClientTestSupport",
+            publicHeadersPath: "include",
+            linkerSettings: [
+                .linkedFramework("Foundation"),
+            ]
+        ),
+        .target(
             name: "GlidexCore",
             dependencies: ["CGlidexShim"],
             linkerSettings: [
@@ -43,7 +51,7 @@ let package = Package(
         ),
         .testTarget(
             name: "GlidexCoreTests",
-            dependencies: ["CGlidexShim", "GlidexCore"],
+            dependencies: ["CGlidexShim", "GlidexCore", "SimulatorHIDClientTestSupport"],
             resources: [.process("Fixtures")]
         ),
     ]

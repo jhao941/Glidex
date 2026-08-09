@@ -6,6 +6,43 @@
 #import <Foundation/Foundation.h>
 #import <objc/message.h>
 
+typedef id NS_RETURNS_RETAINED (*STInitObjectUnsignedLongLongFunc)(
+    id NS_RELEASES_ARGUMENT receiver,
+    SEL selector,
+    id arg1,
+    unsigned long long arg2
+);
+typedef id NS_RETURNS_RETAINED (*STInitObjectObjectErrorObjectFunc)(
+    id NS_RELEASES_ARGUMENT receiver,
+    SEL selector,
+    id arg1,
+    id arg2,
+    NSError *__autoreleasing *errorOut,
+    id arg4
+);
+typedef id NS_RETURNS_RETAINED (*STInitObjectErrorFunc)(
+    id NS_RELEASES_ARGUMENT receiver,
+    SEL selector,
+    id arg1,
+    NSError *__autoreleasing *errorOut
+);
+
+static STObjCObject st_bridge_retained_object(id object) {
+    return object == nil ? NULL : (STObjCObject)CFBridgingRetain(object);
+}
+
+static void st_copy_error_description(NSError *error, const char **errorOut) {
+    if (errorOut != NULL && error != nil) {
+        *errorOut = strdup(error.localizedDescription.UTF8String ?: "");
+    }
+}
+
+static void st_copy_exception_reason(NSException *exception, const char **exceptionOut) {
+    if (exceptionOut != NULL) {
+        *exceptionOut = strdup(exception.reason.UTF8String ?: "");
+    }
+}
+
 void *st_objc_msgSend(void) {
     return (void *)objc_msgSend;
 }
@@ -16,6 +53,10 @@ const char *st_class_getName(Class cls) {
 
 Class st_object_getClass(STObjCObject object) {
     return object_getClass((__bridge id)object);
+}
+
+BOOL st_class_instancesRespondToSelector(Class cls, SEL selector) {
+    return [cls instancesRespondToSelector:selector];
 }
 
 unsigned int st_copyMethodNames(Class cls, const char ***namesOut) {
@@ -69,14 +110,75 @@ const char *st_copyMethodTypeEncoding(Class cls, const char *selectorName, BOOL 
     return encoding ? strdup(encoding) : NULL;
 }
 
-STObjCObject st_invokeObjectObjectUnsignedLongLongCatching(STObjCObject target, SEL selector, STObjCObject arg1, unsigned long long arg2, const char **exceptionOut) {
+STObjCObject st_alloc_init_object_unsigned_long_long_catching(Class cls, SEL selector, STObjCObject arg1, unsigned long long arg2, const char **exceptionOut) {
+    if (exceptionOut != NULL) {
+        *exceptionOut = NULL;
+    }
+    // Keep our +1 outside @try so a caught initializer exception cannot skip ARC cleanup.
+    id receiver = nil;
     @try {
-        STObjCMsgSendObjectObjectUnsignedLongLongFunc fn = (STObjCMsgSendObjectObjectUnsignedLongLongFunc)objc_msgSend;
-        return fn(target, selector, arg1, arg2);
+        STInitObjectUnsignedLongLongFunc fn = (STInitObjectUnsignedLongLongFunc)objc_msgSend;
+        receiver = [cls alloc];
+        id object = fn(receiver, selector, (__bridge id)arg1, arg2);
+        return st_bridge_retained_object(object);
     } @catch (NSException *exception) {
-        if (exceptionOut != NULL) {
-            *exceptionOut = strdup(exception.reason.UTF8String ?: "");
+        receiver = nil;
+        st_copy_exception_reason(exception, exceptionOut);
+        return NULL;
+    }
+}
+
+STObjCObject st_alloc_init_object_object_error_object_catching(Class cls, SEL selector, STObjCObject arg1, STObjCObject arg2, const char **errorOut, STObjCObject arg4, const char **exceptionOut) {
+    if (errorOut != NULL) {
+        *errorOut = NULL;
+    }
+    if (exceptionOut != NULL) {
+        *exceptionOut = NULL;
+    }
+    id receiver = nil;
+    NSError *error = nil;
+    @try {
+        STInitObjectObjectErrorObjectFunc fn = (STInitObjectObjectErrorObjectFunc)objc_msgSend;
+        receiver = [cls alloc];
+        id object = fn(
+            receiver,
+            selector,
+            (__bridge id)arg1,
+            (__bridge id)arg2,
+            &error,
+            (__bridge id)arg4
+        );
+        if (object == nil) {
+            st_copy_error_description(error, errorOut);
         }
+        return st_bridge_retained_object(object);
+    } @catch (NSException *exception) {
+        receiver = nil;
+        st_copy_exception_reason(exception, exceptionOut);
+        return NULL;
+    }
+}
+
+STObjCObject st_alloc_init_object_error_catching(Class cls, SEL selector, STObjCObject arg1, const char **errorOut, const char **exceptionOut) {
+    if (errorOut != NULL) {
+        *errorOut = NULL;
+    }
+    if (exceptionOut != NULL) {
+        *exceptionOut = NULL;
+    }
+    id receiver = nil;
+    NSError *error = nil;
+    @try {
+        STInitObjectErrorFunc fn = (STInitObjectErrorFunc)objc_msgSend;
+        receiver = [cls alloc];
+        id object = fn(receiver, selector, (__bridge id)arg1, &error);
+        if (object == nil) {
+            st_copy_error_description(error, errorOut);
+        }
+        return st_bridge_retained_object(object);
+    } @catch (NSException *exception) {
+        receiver = nil;
+        st_copy_exception_reason(exception, exceptionOut);
         return NULL;
     }
 }

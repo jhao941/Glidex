@@ -32,12 +32,7 @@ final class SimulatorHIDClient {
             throw GlidexError.classMissing("SimulatorKit.SimDeviceLegacyHIDClient missing")
         }
 
-        let alloc = NSSelectorFromString("alloc")
-        guard let allocated = ObjCInvoker.object(hidClientClass as AnyObject, alloc) else {
-            throw GlidexError.commandFailed("failed to alloc SimDeviceLegacyHIDClient")
-        }
-
-        let rawClient = try makeRawClient(allocated: allocated, simDevice: simDevice, logger: logger)
+        let rawClient = try makeRawClient(hidClientClass: hidClientClass, simDevice: simDevice, logger: logger)
         let hidClient = SimulatorHIDClient(rawClient: rawClient, logger: logger)
         hidClient.prepareSessionIfAvailable(simDevice: simDevice)
         return hidClient
@@ -81,59 +76,56 @@ final class SimulatorHIDClient {
         }
     }
 
-    private static func makeRawClient(allocated: AnyObject, simDevice: AnyObject, logger: Logger) throws -> AnyObject {
+    static func makeRawClient(hidClientClass: AnyClass, simDevice: AnyObject, logger: Logger) throws -> AnyObject {
         let screenSelector = NSSelectorFromString("initWithDevice:screenID:")
-        if allocated.responds(to: screenSelector) {
-            if let encoding = ObjCRuntime.typeEncoding(for: type(of: allocated), selector: "initWithDevice:screenID:") {
-                logger.info("type_encoding \(NSStringFromClass(type(of: allocated))) initWithDevice:screenID: = \(encoding)")
+        if ObjCRuntime.instancesRespond(hidClientClass, to: screenSelector) {
+            if let encoding = ObjCRuntime.typeEncoding(for: hidClientClass, selector: "initWithDevice:screenID:") {
+                logger.info("type_encoding \(NSStringFromClass(hidClientClass)) initWithDevice:screenID: = \(encoding)")
             }
-            switch ObjCInvoker.objectObjectUnsignedLongLongCatching(allocated, screenSelector, object: simDevice, value: 1) {
-            case let .success(client?):
+            switch ObjCInvoker.allocInitObjectUnsignedLongLong(hidClientClass, screenSelector, object: simDevice, value: 1) {
+            case let .success(client):
                 logger.info("created HID client via initWithDevice:screenID: screenID=1")
                 return client
-            case let .failure(message):
+            case let .exception(message):
                 logger.warn("initWithDevice:screenID: threw: \(message); falling back")
-            case .success(nil):
+            case .returnedNil:
                 logger.warn("initWithDevice:screenID: returned nil; falling back")
             }
         }
 
         let sessionSelector = NSSelectorFromString("initWithDevice:sessionResetQueue:error:sessionResetHandler:")
-        if allocated.responds(to: sessionSelector) {
-            if let encoding = ObjCRuntime.typeEncoding(for: type(of: allocated), selector: "initWithDevice:sessionResetQueue:error:sessionResetHandler:") {
-                logger.info("type_encoding \(NSStringFromClass(type(of: allocated))) initWithDevice:sessionResetQueue:error:sessionResetHandler: = \(encoding)")
+        if ObjCRuntime.instancesRespond(hidClientClass, to: sessionSelector) {
+            if let encoding = ObjCRuntime.typeEncoding(for: hidClientClass, selector: "initWithDevice:sessionResetQueue:error:sessionResetHandler:") {
+                logger.info("type_encoding \(NSStringFromClass(hidClientClass)) initWithDevice:sessionResetQueue:error:sessionResetHandler: = \(encoding)")
             }
             let queue = DispatchQueue(label: "glidex.hid.session-reset")
-            let clientResult = ObjCInvoker.withOutObject { errorPointer in
-                ObjCInvoker.object(
-                    allocated,
-                    sessionSelector,
-                    object: simDevice,
-                    object: queue as AnyObject,
-                    pointer: errorPointer,
-                    object: nil
-                )
-            }
-            if let client = clientResult.result {
+            switch ObjCInvoker.allocInitObjectObjectErrorObject(
+                hidClientClass,
+                sessionSelector,
+                object: simDevice,
+                object: queue as AnyObject,
+                object: nil
+            ) {
+            case let .success(client):
                 logger.info("created HID client via initWithDevice:sessionResetQueue:error:sessionResetHandler:")
                 return client
+            case let .returnedNil(error):
+                logger.warn("initWithDevice:sessionResetQueue:error:sessionResetHandler: failed: \(error ?? "nil"); falling back")
+            case let .exception(message):
+                logger.warn("initWithDevice:sessionResetQueue:error:sessionResetHandler: threw: \(message); falling back")
             }
-            let errorObject = clientResult.object
-            let error = errorObject as? NSError
-            logger.warn("initWithDevice:sessionResetQueue:error:sessionResetHandler: failed: \(error?.localizedDescription ?? "nil"); falling back")
         }
 
         let initSelector = NSSelectorFromString("initWithDevice:error:")
-        let clientResult = ObjCInvoker.withOutObject { errorPointer in
-            ObjCInvoker.object(allocated, initSelector, object: simDevice, pointer: errorPointer)
+        switch ObjCInvoker.allocInitObjectError(hidClientClass, initSelector, object: simDevice) {
+        case let .success(client):
+            logger.info("created HID client via initWithDevice:error:")
+            return client
+        case let .returnedNil(error):
+            throw GlidexError.commandFailed("initWithDevice:error: failed: \(error ?? "nil")")
+        case let .exception(message):
+            throw GlidexError.commandFailed("initWithDevice:error: threw: \(message)")
         }
-        guard let client = clientResult.result else {
-            let errorObject = clientResult.object
-            let error = errorObject as? NSError
-            throw GlidexError.commandFailed("initWithDevice:error: failed: \(error?.localizedDescription ?? "nil")")
-        }
-        logger.info("created HID client via initWithDevice:error:")
-        return client
     }
 
     private func prepareSessionIfAvailable(simDevice: AnyObject) {

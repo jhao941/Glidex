@@ -2,9 +2,10 @@ import CGlidexShim
 import Foundation
 
 enum ObjCInvoker {
-    enum CatchResult<T> {
-        case success(T)
-        case failure(String)
+    enum InitializerResult {
+        case success(AnyObject)
+        case returnedNil(error: String?)
+        case exception(String)
     }
 
     static func withOutObject<T>(_ body: (UnsafeMutableRawPointer) -> T) -> (result: T, object: AnyObject?) {
@@ -13,6 +14,27 @@ enum ObjCInvoker {
             body(UnsafeMutableRawPointer(pointer))
         }
         return (result, rawObject?.takeUnretainedValue())
+    }
+
+    private static func takeOwnedCString(_ pointer: UnsafePointer<CChar>?) -> String? {
+        guard let pointer else { return nil }
+        defer { free(UnsafeMutableRawPointer(mutating: pointer)) }
+        return String(cString: pointer)
+    }
+
+    private static func initializerResult(
+        retainedObject: UnsafeMutableRawPointer?,
+        errorCString: UnsafePointer<CChar>?,
+        exceptionCString: UnsafePointer<CChar>?
+    ) -> InitializerResult {
+        let error = takeOwnedCString(errorCString)
+        if let exception = takeOwnedCString(exceptionCString) {
+            return .exception(exception)
+        }
+        guard let retainedObject else {
+            return .returnedNil(error: error)
+        }
+        return .success(Unmanaged<AnyObject>.fromOpaque(retainedObject).takeRetainedValue())
     }
 
     private static func base() -> UnsafeMutableRawPointer {
@@ -129,25 +151,71 @@ enum ObjCInvoker {
         return unsafeBitCast(raw, to: AnyObject?.self)
     }
 
-    static func objectObjectUnsignedLongLongCatching(
-        _ target: AnyObject,
+    static func allocInitObjectUnsignedLongLong(
+        _ cls: AnyClass,
         _ selector: Selector,
         object arg1: AnyObject?,
         value arg2: UInt64
-    ) -> CatchResult<AnyObject?> {
+    ) -> InitializerResult {
         var exception: UnsafePointer<CChar>?
-        let raw = st_invokeObjectObjectUnsignedLongLongCatching(
-            Unmanaged.passUnretained(target).toOpaque(),
+        let retainedObject = st_alloc_init_object_unsigned_long_long_catching(
+            cls,
             selector,
             arg1.map { Unmanaged.passUnretained($0).toOpaque() },
             arg2,
             &exception
         )
-        if let exception {
-            defer { free(UnsafeMutableRawPointer(mutating: exception)) }
-            return .failure(String(cString: exception))
-        }
-        return .success(unsafeBitCast(raw, to: AnyObject?.self))
+        return initializerResult(
+            retainedObject: retainedObject,
+            errorCString: nil,
+            exceptionCString: exception
+        )
+    }
+
+    static func allocInitObjectObjectErrorObject(
+        _ cls: AnyClass,
+        _ selector: Selector,
+        object arg1: AnyObject?,
+        object arg2: AnyObject?,
+        object arg4: AnyObject?
+    ) -> InitializerResult {
+        var error: UnsafePointer<CChar>?
+        var exception: UnsafePointer<CChar>?
+        let retainedObject = st_alloc_init_object_object_error_object_catching(
+            cls,
+            selector,
+            arg1.map { Unmanaged.passUnretained($0).toOpaque() },
+            arg2.map { Unmanaged.passUnretained($0).toOpaque() },
+            &error,
+            arg4.map { Unmanaged.passUnretained($0).toOpaque() },
+            &exception
+        )
+        return initializerResult(
+            retainedObject: retainedObject,
+            errorCString: error,
+            exceptionCString: exception
+        )
+    }
+
+    static func allocInitObjectError(
+        _ cls: AnyClass,
+        _ selector: Selector,
+        object arg1: AnyObject?
+    ) -> InitializerResult {
+        var error: UnsafePointer<CChar>?
+        var exception: UnsafePointer<CChar>?
+        let retainedObject = st_alloc_init_object_error_catching(
+            cls,
+            selector,
+            arg1.map { Unmanaged.passUnretained($0).toOpaque() },
+            &error,
+            &exception
+        )
+        return initializerResult(
+            retainedObject: retainedObject,
+            errorCString: error,
+            exceptionCString: exception
+        )
     }
 
     static func voidPointerBoolPointerBlock(

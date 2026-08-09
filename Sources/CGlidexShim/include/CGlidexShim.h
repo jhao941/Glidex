@@ -26,11 +26,21 @@ typedef void (*STHIDSendCompletionFunc)(void *context, const char *error);
 void *st_objc_msgSend(void);
 const char *st_class_getName(Class cls);
 Class st_object_getClass(STObjCObject object);
+BOOL st_class_instancesRespondToSelector(Class cls, SEL selector);
 unsigned int st_copyMethodNames(Class cls, const char ***namesOut);
 void st_freeMethodNames(const char **names, unsigned int count);
 const char *st_getObjCTypeDescription(STObjCObject obj);
 const char *st_copyMethodTypeEncoding(Class cls, const char *selectorName, BOOL isClassMethod);
-STObjCObject st_invokeObjectObjectUnsignedLongLongCatching(STObjCObject target, SEL selector, STObjCObject arg1, unsigned long long arg2, const char **exceptionOut);
+/**
+ Performs one allocation and one initializer invocation under Objective-C ARC.
+ A non-null return value is retained; Swift callers must consume it with
+ Unmanaged.takeRetainedValue(). The wrapper-owned receiver remains in the
+ catch scope so ARC also releases it after an initializer exception. Error and
+ exception strings are malloc-owned.
+ */
+STObjCObject st_alloc_init_object_unsigned_long_long_catching(Class cls, SEL selector, STObjCObject arg1, unsigned long long arg2, const char **exceptionOut);
+STObjCObject st_alloc_init_object_object_error_object_catching(Class cls, SEL selector, STObjCObject arg1, STObjCObject arg2, const char **errorOut, STObjCObject arg4, const char **exceptionOut);
+STObjCObject st_alloc_init_object_error_catching(Class cls, SEL selector, STObjCObject arg1, const char **errorOut, const char **exceptionOut);
 void st_invokeVoidPointerBoolPointerBlockCatching(STObjCObject target, SEL selector, const void *arg1, BOOL arg2, STObjCObject arg3, STObjCObject arg4, const char **exceptionOut);
 void st_set_indigo_mouse_factory(void *function);
 void st_set_indigo_trackpad_factory(void *function);
