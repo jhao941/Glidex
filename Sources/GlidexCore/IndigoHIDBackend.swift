@@ -396,21 +396,9 @@ final class IndigoHIDBackend: @unchecked Sendable {
         if let screenSize = simulator.screenSize {
             fallbackSize = screenSize
         } else {
-            switch simulator.deviceType {
-        case let type where type.contains("iPhone-17-Pro"),
-             let type where type.contains("iPhone-16-Pro"):
-                fallbackSize = CGSize(width: 402, height: 874)
-        case let type where type.contains("iPhone-17-Pro-Max"),
-             let type where type.contains("iPhone-16-Pro-Max"):
-                fallbackSize = CGSize(width: 440, height: 956)
-        case let type where type.contains("iPhone-17"),
-             let type where type.contains("iPhone-16"):
-                fallbackSize = CGSize(width: 393, height: 852)
-        case let type where type.contains("iPhone-12-mini"):
-                fallbackSize = CGSize(width: 375, height: 812)
-        default:
-                fallbackSize = CGSize(width: 393, height: 852)
-            }
+            fallbackSize = SimulatorScreenSizeFallback.pointSize(
+                forDeviceTypeIdentifier: simulator.deviceType
+            )
         }
         logger.warn("using fallback screen metrics size=\(Int(fallbackSize.width))x\(Int(fallbackSize.height)) scale=1.0")
         return ScreenMetrics(pointSize: fallbackSize, scale: 1.0)
