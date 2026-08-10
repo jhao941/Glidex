@@ -104,7 +104,7 @@ public final class LiveDirectTouchSession: @unchecked Sendable {
             if dumpsHIDMessages {
                 logger.info("message \(TouchMessageBuilder.describe(message))")
             }
-            hidClient.send(message: message, waitForCompletion: false) { [weak self] error in
+            hidClient.sendAsynchronously(consuming: message) { [weak self] error in
                 guard let error else { return }
                 self?.logger.error("\(description) failed: \(error)")
                 self?.onError?(error)

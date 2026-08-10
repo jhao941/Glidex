@@ -9,6 +9,11 @@ typedef NS_ENUM(NSInteger, STHIDTestInitializerOutcome) {
     STHIDTestInitializerOutcomeReturnReplacement = 3,
 };
 
+typedef NS_ENUM(NSInteger, STHIDTestSendBehavior) {
+    STHIDTestSendBehaviorCompletionThenThrow = 0,
+    STHIDTestSendBehaviorQueuedCompletionThenThrow = 1,
+};
+
 void st_hid_test_reset(void);
 void st_hid_test_configure(
     STHIDTestInitializerOutcome screenOutcome,
@@ -26,5 +31,6 @@ const char * _Nullable st_hid_test_selector_at(NSUInteger index);
 NSUInteger st_hid_test_receiver_id_at(NSUInteger index);
 NSUInteger st_hid_test_allocation_id(id object);
 BOOL st_hid_test_is_replacement(id object);
+NSObject *st_hid_test_send_client(STHIDTestSendBehavior behavior);
 
 NS_ASSUME_NONNULL_END

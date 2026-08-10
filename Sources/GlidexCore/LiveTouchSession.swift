@@ -85,7 +85,7 @@ public final class LiveTouchSession: @unchecked Sendable {
             )
             logTouchEventIfEnabled(description: description, direction: direction, point: point)
             logMessageIfEnabled(message)
-            hidClient.send(message: message, waitForCompletion: false) { [weak self] error in
+            hidClient.sendAsynchronously(consuming: message) { [weak self] error in
                 guard let error else { return }
                 self?.reportFailure(description: description, message: error)
             }

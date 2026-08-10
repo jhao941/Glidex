@@ -2,7 +2,6 @@
 #import "IndigoMessageBuilder.h"
 #import "IndigoWireFormat.h"
 
-#import <dispatch/dispatch.h>
 #import <Foundation/Foundation.h>
 #import <objc/message.h>
 
@@ -192,66 +191,6 @@ void st_invokeVoidPointerBoolPointerBlockCatching(STObjCObject target, SEL selec
             *exceptionOut = strdup(exception.reason.UTF8String ?: "");
         }
     }
-}
-
-const char *st_send_hid_message_sync(STObjCObject target, void *message, BOOL freeWhenDone, double timeoutSeconds) {
-    id object = (__bridge id)target;
-    SEL selector = NSSelectorFromString(@"sendWithMessage:freeWhenDone:completionQueue:completion:");
-    if (![object respondsToSelector:selector]) {
-        return strdup("target does not respond to sendWithMessage:freeWhenDone:completionQueue:completion:");
-    }
-
-    typedef void (^CompletionBlock)(NSError *);
-    typedef void (*SendFn)(id, SEL, void *, BOOL, dispatch_queue_t, CompletionBlock);
-    SendFn fn = (SendFn)objc_msgSend;
-
-    __block NSError *callbackError = nil;
-    dispatch_semaphore_t semaphore = dispatch_semaphore_create(0);
-    CompletionBlock completion = ^(NSError *error) {
-        callbackError = error;
-        dispatch_semaphore_signal(semaphore);
-    };
-
-    @try {
-        fn(object, selector, message, freeWhenDone, dispatch_get_main_queue(), completion);
-    } @catch (NSException *exception) {
-        return strdup(exception.reason.UTF8String ?: "");
-    }
-
-    dispatch_time_t deadline = dispatch_time(DISPATCH_TIME_NOW, (int64_t)(timeoutSeconds * NSEC_PER_SEC));
-    long result = dispatch_semaphore_wait(semaphore, deadline);
-    if (result != 0) {
-        return strdup("timed out waiting for HID send completion");
-    }
-    if (callbackError != nil) {
-        return strdup(callbackError.localizedDescription.UTF8String ?: "");
-    }
-    return NULL;
-}
-
-const char *st_send_hid_message_async(STObjCObject target, void *message, BOOL freeWhenDone, void *context, STHIDSendCompletionFunc callback) {
-    id object = (__bridge id)target;
-    SEL selector = NSSelectorFromString(@"sendWithMessage:freeWhenDone:completionQueue:completion:");
-    if (![object respondsToSelector:selector]) {
-        return strdup("target does not respond to sendWithMessage:freeWhenDone:completionQueue:completion:");
-    }
-
-    typedef void (^CompletionBlock)(NSError *);
-    typedef void (*SendFn)(id, SEL, void *, BOOL, dispatch_queue_t, CompletionBlock);
-    SendFn fn = (SendFn)objc_msgSend;
-    CompletionBlock completionBlock = ^(NSError *error) {
-        if (callback != NULL) {
-            callback(context, error == nil ? NULL : error.localizedDescription.UTF8String);
-        }
-    };
-
-    @try {
-        fn(object, selector, message, freeWhenDone, dispatch_get_main_queue(), completionBlock);
-    } @catch (NSException *exception) {
-        return strdup(exception.reason.UTF8String ?: "");
-    }
-
-    return NULL;
 }
 
 void st_call_swift_digitizer_touch(void *function, STObjCObject digitizerView, const void *touchEvent, STObjCObject hidClient) {

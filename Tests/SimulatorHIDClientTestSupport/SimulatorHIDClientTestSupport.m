@@ -1,5 +1,7 @@
 #import "SimulatorHIDClientTestSupport.h"
 
+#import <dispatch/dispatch.h>
+
 static STHIDTestInitializerOutcome STScreenOutcome;
 static STHIDTestInitializerOutcome STSessionOutcome;
 static STHIDTestInitializerOutcome STLegacyOutcome;
@@ -32,6 +34,12 @@ static NSMutableArray<NSNumber *> *STReceiverIDs;
 }
 
 @property(nonatomic, readonly) NSUInteger allocationID;
+@end
+
+@interface STHIDTestSendClient : NSObject
+
+- (instancetype)initWithBehavior:(STHIDTestSendBehavior)behavior;
+
 @end
 
 static void st_record_call(NSString *selector, NSUInteger receiverID) {
@@ -145,6 +153,48 @@ static id st_finish_nonthrowing_initializer(
 
 @end
 
+@implementation STHIDTestSendClient {
+    STHIDTestSendBehavior _behavior;
+}
+
+- (instancetype)initWithBehavior:(STHIDTestSendBehavior)behavior {
+    self = [super init];
+    if (self != nil) {
+        _behavior = behavior;
+    }
+    return self;
+}
+
+- (void)sendWithMessage:(void *)message
+           freeWhenDone:(BOOL)freeWhenDone
+        completionQueue:(dispatch_queue_t)completionQueue
+             completion:(void (^)(NSError *))completion {
+    if (freeWhenDone) {
+        free(message);
+    }
+    NSError *error = st_initializer_error(@"simulated HID failure");
+    NSException *exception = [NSException
+        exceptionWithName:@"STHIDTestSendException"
+        reason:@"simulated HID submission exception"
+        userInfo:nil
+    ];
+    switch (_behavior) {
+        case STHIDTestSendBehaviorCompletionThenThrow:
+            completion(error);
+            @throw exception;
+
+        case STHIDTestSendBehaviorQueuedCompletionThenThrow:
+            dispatch_after(
+                dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.01 * NSEC_PER_SEC)),
+                completionQueue,
+                ^{ completion(error); }
+            );
+            @throw exception;
+    }
+}
+
+@end
+
 void st_hid_test_reset(void) {
     STScreenOutcome = STHIDTestInitializerOutcomeReturnSelf;
     STSessionOutcome = STHIDTestInitializerOutcomeReturnSelf;
@@ -215,4 +265,8 @@ NSUInteger st_hid_test_allocation_id(id object) {
 
 BOOL st_hid_test_is_replacement(id object) {
     return [object isKindOfClass:[STHIDTestReplacement class]];
+}
+
+NSObject *st_hid_test_send_client(STHIDTestSendBehavior behavior) {
+    return [[STHIDTestSendClient alloc] initWithBehavior:behavior];
 }

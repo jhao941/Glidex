@@ -6,6 +6,16 @@ enum GestureSynthesizer {
         case singleTouch(point: CGPoint, direction: TouchDirection, description: String)
         case twoFingerTouch(finger1: CGPoint, finger2: CGPoint, direction: TouchDirection, description: String)
         case delay(TimeInterval, description: String)
+
+        var releasesTouch: Bool {
+            switch self {
+            case let .singleTouch(_, direction, _),
+                 let .twoFingerTouch(_, _, direction, _):
+                return direction == .up
+            case .delay:
+                return false
+            }
+        }
     }
 
     static func tap(point: CGPoint, holdDuration: TimeInterval? = 0.06) -> [Step] {

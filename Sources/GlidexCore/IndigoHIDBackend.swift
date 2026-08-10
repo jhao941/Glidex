@@ -3,6 +3,31 @@ import CGlidexShim
 import Dispatch
 import Foundation
 
+enum HIDGestureStepExecutor {
+    static func execute(
+        _ steps: [GestureSynthesizer.Step],
+        perform: (GestureSynthesizer.Step) throws -> Void,
+        onRecoveryError: (Error) -> Void
+    ) throws {
+        var firstError: Error?
+        for step in steps {
+            guard firstError == nil || step.releasesTouch else { continue }
+            do {
+                try perform(step)
+            } catch {
+                if firstError == nil {
+                    firstError = error
+                } else {
+                    onRecoveryError(error)
+                }
+            }
+        }
+        if let firstError {
+            throw firstError
+        }
+    }
+}
+
 final class IndigoHIDBackend: @unchecked Sendable {
     private struct DeviceUnitPoint {
         var x: CGFloat
@@ -302,27 +327,33 @@ final class IndigoHIDBackend: @unchecked Sendable {
     }
 
     private func execute(_ steps: [GestureSynthesizer.Step], metrics: ScreenMetrics, hidClient: SimulatorHIDClient) throws {
-        for step in steps {
-            switch step {
-            case let .singleTouch(point, direction, description):
-                let message = try TouchMessageBuilder.singleTouch(point: point, screenPointSize: metrics.pointSize, direction: direction)
-                logger.info(description)
-                logMessageIfEnabled(message)
-                hidClient.send(message: message)
-            case let .twoFingerTouch(finger1, finger2, direction, description):
-                let message = try TouchMessageBuilder.twoFingerTouch(
-                    finger1: finger1,
-                    finger2: finger2,
-                    screenPointSize: metrics.pointSize,
-                    direction: direction
-                )
-                logger.info(description)
-                logMessageIfEnabled(message)
-                hidClient.send(message: message)
-            case let .delay(duration, description):
-                logger.info(description)
-                Thread.sleep(forTimeInterval: duration)
-            }
+        try HIDGestureStepExecutor.execute(
+            steps,
+            perform: { try execute($0, metrics: metrics, hidClient: hidClient) },
+            onRecoveryError: { logger.warn("touch release after HID send failure also failed: \($0)") }
+        )
+    }
+
+    private func execute(_ step: GestureSynthesizer.Step, metrics: ScreenMetrics, hidClient: SimulatorHIDClient) throws {
+        switch step {
+        case let .singleTouch(point, direction, description):
+            let message = try TouchMessageBuilder.singleTouch(point: point, screenPointSize: metrics.pointSize, direction: direction)
+            logger.info(description)
+            logMessageIfEnabled(message)
+            try hidClient.sendAndWait(consuming: message)
+        case let .twoFingerTouch(finger1, finger2, direction, description):
+            let message = try TouchMessageBuilder.twoFingerTouch(
+                finger1: finger1,
+                finger2: finger2,
+                screenPointSize: metrics.pointSize,
+                direction: direction
+            )
+            logger.info(description)
+            logMessageIfEnabled(message)
+            try hidClient.sendAndWait(consuming: message)
+        case let .delay(duration, description):
+            logger.info(description)
+            Thread.sleep(forTimeInterval: duration)
         }
     }
 

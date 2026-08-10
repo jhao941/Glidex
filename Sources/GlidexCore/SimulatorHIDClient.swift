@@ -10,10 +10,41 @@ private final class HIDSendCompletionBox: @unchecked Sendable {
     }
 }
 
-private let hidSendCompletion: @convention(c) (UnsafeMutableRawPointer?, UnsafePointer<CChar>?) -> Void = { context, errorCString in
+private let hidSendCompletion: @convention(c) (UnsafeMutableRawPointer?, STHIDSendStatus, UnsafePointer<CChar>?) -> Void = { context, status, detailCString in
     guard let context else { return }
     let box = Unmanaged<HIDSendCompletionBox>.fromOpaque(context).takeRetainedValue()
-    box.handler(errorCString.map(String.init(cString:)))
+    let detail = detailCString.map(String.init(cString:))
+    box.handler(hidSendFailureDescription(status: status, detail: detail))
+}
+
+private let hidSendContextRelease: @convention(c) (UnsafeMutableRawPointer?) -> Void = { context in
+    guard let context else { return }
+    Unmanaged<HIDSendCompletionBox>.fromOpaque(context).release()
+}
+
+private func hidSendFailureDescription(status: STHIDSendStatus, detail: String?) -> String? {
+    switch status {
+    case STHIDSendStatusSuccess:
+        return nil
+    case STHIDSendStatusInvalidArgument:
+        return detail ?? "invalid HID send argument"
+    case STHIDSendStatusSelectorUnavailable:
+        return detail ?? "HID send selector is unavailable"
+    case STHIDSendStatusSubmissionException:
+        return detail ?? "HID send submission raised an Objective-C exception"
+    case STHIDSendStatusTimedOut:
+        return detail ?? "timed out waiting for HID send completion; delivery outcome is unknown"
+    case STHIDSendStatusCompletionError:
+        return detail ?? "HID send completion reported an error"
+    default:
+        return detail ?? "unknown HID send failure"
+    }
+}
+
+private func takeOwnedCString(_ pointer: UnsafePointer<CChar>?) -> String? {
+    guard let pointer else { return nil }
+    defer { free(UnsafeMutableRawPointer(mutating: pointer)) }
+    return String(cString: pointer)
 }
 
 final class SimulatorHIDClient {
@@ -38,42 +69,32 @@ final class SimulatorHIDClient {
         return hidClient
     }
 
-    func send(
-        message: UnsafeMutableRawPointer,
-        waitForCompletion: Bool = true,
-        onCompletion: (@Sendable (String?) -> Void)? = nil
+    func sendAndWait(
+        consuming message: UnsafeMutableRawPointer,
+        timeout: TimeInterval = 1
+    ) throws {
+        let rawPointer = Unmanaged.passUnretained(rawClient).toOpaque()
+        var detailCString: UnsafePointer<CChar>?
+        let status = st_submit_owned_hid_message_and_wait(rawPointer, message, timeout, &detailCString)
+        let detail = takeOwnedCString(detailCString)
+        if let failure = hidSendFailureDescription(status: status, detail: detail) {
+            throw GlidexError.commandFailed("HID send failed: \(failure)")
+        }
+    }
+
+    func sendAsynchronously(
+        consuming message: UnsafeMutableRawPointer,
+        completion: @escaping @Sendable (String?) -> Void
     ) {
         let rawPointer = Unmanaged.passUnretained(rawClient).toOpaque()
-        let errorCString: UnsafePointer<CChar>?
-        var completionContext: UnsafeMutableRawPointer?
-        if waitForCompletion {
-            errorCString = st_send_hid_message_sync(rawPointer, message, true, 1.0)
-            completionContext = nil
-        } else {
-            completionContext = onCompletion.map {
-                Unmanaged.passRetained(HIDSendCompletionBox(handler: $0)).toOpaque()
-            }
-            errorCString = st_send_hid_message_async(
-                rawPointer,
-                message,
-                true,
-                completionContext,
-                completionContext == nil ? nil : hidSendCompletion
-            )
-        }
-        if let errorCString {
-            defer { free(UnsafeMutableRawPointer(mutating: errorCString)) }
-            let message = String(cString: errorCString)
-            logger.error("sendWithMessage completion error: \(message)")
-            if let completionContext {
-                let box = Unmanaged<HIDSendCompletionBox>.fromOpaque(completionContext).takeRetainedValue()
-                box.handler(message)
-            } else {
-                onCompletion?(message)
-            }
-        } else if waitForCompletion {
-            onCompletion?(nil)
-        }
+        let context = Unmanaged.passRetained(HIDSendCompletionBox(handler: completion)).toOpaque()
+        st_submit_owned_hid_message_async(
+            rawPointer,
+            message,
+            context,
+            hidSendCompletion,
+            hidSendContextRelease
+        )
     }
 
     static func makeRawClient(hidClientClass: AnyClass, simDevice: AnyObject, logger: Logger) throws -> AnyObject {

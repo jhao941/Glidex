@@ -91,7 +91,7 @@ public final class LiveTwoFingerTouchSession: @unchecked Sendable {
             )
             logTouchEventIfEnabled(description: description, direction: direction, fingers: fingers)
             logMessageIfEnabled(message)
-            hidClient.send(message: message, waitForCompletion: false) { [weak self] error in
+            hidClient.sendAsynchronously(consuming: message) { [weak self] error in
                 guard let error else { return }
                 self?.reportFailure(description: description, message: error)
             }
