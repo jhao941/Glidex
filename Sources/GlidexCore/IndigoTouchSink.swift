@@ -2,22 +2,37 @@ import Foundation
 
 public final class IndigoTouchSink: DeviceAwareTouchSink, @unchecked Sendable {
     private enum ActiveSession {
-        case single(LiveTouchSession)
-        case twoFinger(LiveTwoFingerTouchSession)
-        case directTouch(LiveDirectTouchSession)
+        case single(any SingleTouchSessionDriver)
+        case twoFinger(any TwoFingerTouchSessionDriver)
+        case directTouch(any DirectTouchSessionDriver)
     }
 
-    private let injector: SimulatorInjector
+    private let sessionFactory: IndigoTouchSessionFactory
     private let logger: Logger
+    private let errorRouter: TouchSessionErrorRouter
     private var sessions: [UUID: ActiveSession] = [:]
-    private var reusableSingleSession: LiveTouchSession?
-    private var reusableTwoFingerSession: LiveTwoFingerTouchSession?
-    private var reusableDirectTouchSession: LiveDirectTouchSession?
-    public var onError: (@Sendable (String) -> Void)?
+    private var reusableSingleSession: (any SingleTouchSessionDriver)?
+    private var reusableTwoFingerSession: (any TwoFingerTouchSessionDriver)?
+    private var reusableDirectTouchSession: (any DirectTouchSessionDriver)?
+    public var onError: (@MainActor @Sendable (String) -> Void)? {
+        get { errorRouter.onError }
+        set { errorRouter.onError = newValue }
+    }
 
     public init(injector: SimulatorInjector, logger: Logger) {
-        self.injector = injector
+        self.sessionFactory = IndigoTouchSessionFactory(injector: injector)
         self.logger = logger
+        self.errorRouter = TouchSessionErrorRouter()
+    }
+
+    package init(
+        sessionFactory: IndigoTouchSessionFactory,
+        logger: Logger,
+        errorRouter: TouchSessionErrorRouter = TouchSessionErrorRouter()
+    ) {
+        self.sessionFactory = sessionFactory
+        self.logger = logger
+        self.errorRouter = errorRouter
     }
 
     public func receive(_ event: TouchLifecycleEvent) {
@@ -35,6 +50,7 @@ public final class IndigoTouchSink: DeviceAwareTouchSink, @unchecked Sendable {
     }
 
     public func prepareForDeviceChange() {
+        errorRouter.retire()
         for session in sessions.values {
             switch session {
             case let .single(session):
@@ -64,8 +80,7 @@ public final class IndigoTouchSink: DeviceAwareTouchSink, @unchecked Sendable {
                     logger.warn("touch sink unsupported Direct Touch contact count=\(snapshot.contacts.count) gestureID=\(snapshot.gestureID)")
                     return
                 }
-                let session = try reusableDirectTouchSession ?? injector.makeLiveDirectTouchSession()
-                session.onError = { [weak self] message in self?.onError?(message) }
+                let session = try directTouchSession()
                 reusableDirectTouchSession = session
                 sessions[snapshot.gestureID] = .directTouch(session)
                 session.begin(contacts: snapshot.contacts)
@@ -73,14 +88,12 @@ public final class IndigoTouchSink: DeviceAwareTouchSink, @unchecked Sendable {
             }
             switch snapshot.contacts.count {
             case 1:
-                let session = try reusableSingleSession ?? injector.makeLiveTouchSession()
-                session.onError = { [weak self] message in self?.onError?(message) }
+                let session = try singleTouchSession()
                 reusableSingleSession = session
                 sessions[snapshot.gestureID] = .single(session)
                 session.begin(at: snapshot.contacts[0].point.cgPoint)
             case 2:
-                let session = try reusableTwoFingerSession ?? injector.makeLiveTwoFingerTouchSession()
-                session.onError = { [weak self] message in self?.onError?(message) }
+                let session = try twoFingerTouchSession()
                 reusableTwoFingerSession = session
                 sessions[snapshot.gestureID] = .twoFinger(session)
                 session.begin(
@@ -92,8 +105,29 @@ public final class IndigoTouchSink: DeviceAwareTouchSink, @unchecked Sendable {
             }
         } catch {
             logger.error("touch sink begin failed gestureID=\(snapshot.gestureID): \(error)")
-            onError?(String(describing: error))
+            errorRouter.reportCurrent(String(describing: error))
         }
+    }
+
+    private func singleTouchSession() throws -> any SingleTouchSessionDriver {
+        if let reusableSingleSession { return reusableSingleSession }
+        let session = try sessionFactory.makeSingle()
+        session.onError = errorRouter.makeSessionReporter()
+        return session
+    }
+
+    private func twoFingerTouchSession() throws -> any TwoFingerTouchSessionDriver {
+        if let reusableTwoFingerSession { return reusableTwoFingerSession }
+        let session = try sessionFactory.makeTwoFinger()
+        session.onError = errorRouter.makeSessionReporter()
+        return session
+    }
+
+    private func directTouchSession() throws -> any DirectTouchSessionDriver {
+        if let reusableDirectTouchSession { return reusableDirectTouchSession }
+        let session = try sessionFactory.makeDirect()
+        session.onError = errorRouter.makeSessionReporter()
+        return session
     }
 
     private func update(_ snapshot: TouchTransactionSnapshot) {
@@ -106,7 +140,8 @@ public final class IndigoTouchSink: DeviceAwareTouchSink, @unchecked Sendable {
             guard snapshot.contacts.count >= 2 else { return }
             session.update(
                 finger1: snapshot.contacts[0].point.cgPoint,
-                finger2: snapshot.contacts[1].point.cgPoint
+                finger2: snapshot.contacts[1].point.cgPoint,
+                delay: 0
             )
         case let .directTouch(session):
             session.update(contacts: snapshot.contacts)
@@ -120,7 +155,7 @@ public final class IndigoTouchSink: DeviceAwareTouchSink, @unchecked Sendable {
             if cancelled {
                 session.cancel()
             } else {
-                session.end(at: snapshot.contacts.first?.point.cgPoint)
+                session.end(at: snapshot.contacts.first?.point.cgPoint, delay: 0)
             }
         case let .twoFinger(session):
             if cancelled {
@@ -128,7 +163,8 @@ public final class IndigoTouchSink: DeviceAwareTouchSink, @unchecked Sendable {
             } else {
                 session.end(
                     finger1: snapshot.contacts.first?.point.cgPoint,
-                    finger2: snapshot.contacts.dropFirst().first?.point.cgPoint
+                    finger2: snapshot.contacts.dropFirst().first?.point.cgPoint,
+                    delay: 0
                 )
             }
         case let .directTouch(session):

@@ -9,13 +9,13 @@ final class OverlayWindowController {
     }
 
     private let state: GlidexAppState
-    private let window: NSPanel
+    private let window: any OverlayPanel
     private let captureView: CaptureView
+    private let reorderScheduler: OverlayReorderScheduler
     private var stateObserver: UUID?
     private var calibrationDrag: CalibrationDrag?
     private var acceptedInput = false
-    private var hostWindowNumber: Int?
-    private var hostOwnerPID: pid_t?
+    private var orderingState = OverlayWindowOrderingState()
     private var followsHostOcclusion = false
     private var workspaceObservers: [NSObjectProtocol] = []
 
@@ -26,19 +26,28 @@ final class OverlayWindowController {
     var onMouseMoved: ((CapturePoint) -> Void)?
     var onCalibrationFrameChange: ((CGRect) -> Void)?
 
-    init(state: GlidexAppState, logger: Logger) {
+    init(
+        state: GlidexAppState,
+        logger: Logger,
+        window: (any OverlayPanel)? = nil,
+        reorderScheduler: OverlayReorderScheduler = .live,
+        observesWorkspace: Bool = true
+    ) {
         self.state = state
-        self.window = NSPanel(
+        self.window = window ?? NSPanel(
             contentRect: .zero,
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: false
         )
         self.captureView = CaptureView(frame: .zero, logger: logger)
+        self.reorderScheduler = reorderScheduler
 
         configureWindow()
         configureInput()
-        observeWorkspace()
+        if observesWorkspace {
+            observeWorkspace()
+        }
         stateObserver = state.observe { [weak self] snapshot in
             self?.apply(snapshot)
         }
@@ -46,13 +55,16 @@ final class OverlayWindowController {
 
     func show(frame: CGRect, hostWindowNumber: Int?, hostOwnerPID: pid_t) {
         guard frame.width > 0, frame.height > 0 else { return }
-        self.hostWindowNumber = hostWindowNumber
-        self.hostOwnerPID = hostOwnerPID
+        let presentation = orderingState.present(
+            hostWindowNumber: hostWindowNumber,
+            hostOwnerPID: hostOwnerPID
+        )
         window.setFrame(frame, display: true)
-        orderRelativeToHost()
+        orderRelativeToHost(presentation)
     }
 
     func hide() {
+        orderingState.hide()
         window.orderOut(nil)
     }
 
@@ -79,14 +91,7 @@ final class OverlayWindowController {
     }
 
     private func configureWindow() {
-        window.isOpaque = false
-        window.backgroundColor = .clear
-        window.alphaValue = OverlayPresentation.windowAlpha
-        window.hasShadow = false
-        window.level = .normal
-        window.hidesOnDeactivate = false
-        window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        window.contentView = captureView
+        window.configureForOverlay(contentView: captureView)
     }
 
     private func configureInput() {
@@ -143,12 +148,9 @@ final class OverlayWindowController {
         ) { [weak self] notification in
             guard let application = notification.userInfo?[NSWorkspace.applicationUserInfoKey]
                     as? NSRunningApplication else { return }
+            let ownerPID = application.processIdentifier
             Task { @MainActor [weak self] in
-                guard let self, application.processIdentifier == self.hostOwnerPID else { return }
-                self.orderRelativeToHost()
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
-                    self?.orderRelativeToHost()
-                }
+                self?.handleHostApplicationActivated(ownerPID: ownerPID)
             }
         })
         workspaceObservers.append(center.addObserver(
@@ -157,20 +159,44 @@ final class OverlayWindowController {
             queue: .main
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
-                DispatchQueue.main.async { [weak self] in self?.orderRelativeToHost() }
+                self?.handleActiveSpaceChanged()
             }
         })
     }
 
-    private func orderRelativeToHost() {
-        guard window.isVisible || window.frame.width > 0 else { return }
-        guard followsHostOcclusion, let hostWindowNumber else {
+    func handleHostApplicationActivated(ownerPID: pid_t) {
+        guard let presentation = orderingState.currentPresentation(
+            forHostOwnerPID: ownerPID
+        ) else { return }
+        orderRelativeToHost(presentation)
+        reorderScheduler.schedule(.hostActivationRetry) { [weak self, presentation] in
+            self?.orderRelativeToHost(presentation)
+        }
+    }
+
+    func handleActiveSpaceChanged() {
+        guard let presentation = orderingState.current else { return }
+        reorderScheduler.schedule(.nextRunLoop) { [weak self, presentation] in
+            self?.orderRelativeToHost(presentation)
+        }
+    }
+
+    private func orderRelativeToHost(
+        _ expectedPresentation: OverlayWindowOrderingState.Presentation? = nil
+    ) {
+        guard let presentation = expectedPresentation ?? orderingState.current,
+              let ordering = orderingState.ordering(
+                for: presentation,
+                followsHostOcclusion: followsHostOcclusion
+              ) else { return }
+        switch ordering {
+        case .floating:
             window.level = .floating
             window.orderFrontRegardless()
-            return
+        case let .above(hostWindowNumber):
+            window.level = .normal
+            window.order(.above, relativeTo: hostWindowNumber)
         }
-        window.level = .normal
-        window.order(.above, relativeTo: hostWindowNumber)
     }
 
     private func beginCalibration(at point: CapturePoint) {

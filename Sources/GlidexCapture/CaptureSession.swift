@@ -389,9 +389,7 @@ final class CaptureSession {
             self?.refreshAnchorIndicator()
         }
         sink.onError = { [weak self] message in
-            Task { @MainActor [weak self] in
-                self?.fail(.hidInitialization(message))
-            }
+            self?.fail(.hidInitialization(message))
         }
         coordinator.setRawGestureInputProvider { [weak self] in
             self?.currentRawGestureInputSample() ?? .none
@@ -511,7 +509,6 @@ final class CaptureSession {
         do {
             state.transition(to: .connecting)
             stopActiveInput(reason: "Simulator target changing")
-            coordinator.prepareForDeviceChange()
 
             guard tracked.kind == .screen else {
                 wait(reason: "Locating Simulator screen")
@@ -851,7 +848,7 @@ final class CaptureSession {
         replayEngine.stop()
         recorder.discard()
         automationState = .idle(hasRecording: hasStoredRecording)
-        coordinator.cancelAll(reason: reason)
+        coordinator.prepareForDeviceChange()
         state.setOptionAnchorAvailability(.inactive)
         state.clearIndicators()
         rawTouchStream?.stop()

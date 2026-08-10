@@ -54,5 +54,9 @@ let package = Package(
             dependencies: ["CGlidexShim", "GlidexCore", "SimulatorHIDClientTestSupport"],
             resources: [.process("Fixtures")]
         ),
+        .testTarget(
+            name: "GlidexCaptureTests",
+            dependencies: ["GlidexCapture", "GlidexCore"]
+        ),
     ]
 )

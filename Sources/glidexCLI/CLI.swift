@@ -227,9 +227,7 @@ private final class CLIReplaySession {
     private init(sink: IndigoTouchSink) {
         self.engine = GestureReplayEngine(sink: sink)
         sink.onError = { [weak self] message in
-            Task { @MainActor [weak self] in
-                self?.finish(.failure(GlidexError.commandFailed(message)))
-            }
+            self?.finish(.failure(GlidexError.commandFailed(message)))
         }
     }
 
