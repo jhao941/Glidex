@@ -8,14 +8,22 @@ struct ProcessRunnerTests {
     func drainsLargeOutputFromBothStreams() throws {
         let byteCount = 1_048_576
         let script = """
+        # Killing the watchdog below makes the shell report the terminated job on its
+        # own stderr, which would land in the stream under assertion. Move the payload
+        # to a duplicate descriptor so fd 2 carries nothing but shell noise.
+        exec 3>&2
+        exec 2>/dev/null
         /usr/bin/yes O | /usr/bin/head -c \(byteCount) &
         stdout_pid=$!
-        /usr/bin/yes E | /usr/bin/head -c \(byteCount) >&2 &
+        /usr/bin/yes E | /usr/bin/head -c \(byteCount) >&3 &
         stderr_pid=$!
+        # The watchdog fails a deadlocked drain instead of hanging the suite forever, so
+        # it outlives the payload. Close fd 3 in it, or its sleep holds the stderr pipe
+        # open and every run waits out the full timeout.
         (
             /bin/sleep 5
             /bin/kill -TERM "$stdout_pid" "$stderr_pid" "$$" 2>/dev/null
-        ) >/dev/null 2>&1 &
+        ) >/dev/null 2>&1 3>&- &
         watchdog_pid=$!
         wait "$stdout_pid"
         stdout_status=$?
