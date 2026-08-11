@@ -86,6 +86,7 @@
 "Import" = "导入";
 "Export Gesture Recording" = "导出手势录制";
 "Glidex must be active and attached to a Simulator." = "Glidex 必须处于启用状态并已连接到 Simulator。";
+"The Simulator device or orientation changed. Start the replay again." = "Simulator 设备或方向已变化，请重新开始重播。";
 "Stop the current recording or replay first." = "请先停止当前录制或回放。";
 "No gesture recording is active." = "当前没有正在进行的手势录制。";
 "No saved gesture recording is available." = "没有可用的已保存手势录制。";

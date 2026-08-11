@@ -15,8 +15,9 @@ enum CaptureAutomationState: Equatable {
     }
 }
 
-enum CaptureAutomationError: LocalizedError {
+enum CaptureAutomationError: LocalizedError, Equatable {
     case simulatorUnavailable
+    case targetChanged
     case automationBusy
     case notRecording
     case noRecording
@@ -24,6 +25,7 @@ enum CaptureAutomationError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .simulatorUnavailable: L10n.text("Glidex must be active and attached to a Simulator.")
+        case .targetChanged: L10n.text("The Simulator device or orientation changed. Start the replay again.")
         case .automationBusy: L10n.text("Stop the current recording or replay first.")
         case .notRecording: L10n.text("No gesture recording is active.")
         case .noRecording: L10n.text("No saved gesture recording is available.")
@@ -252,9 +254,9 @@ final class CaptureAutomationController {
         // operational state. The plan above is already scaled to `target`, so re-admit it
         // against the context the callback left behind.
         host?.captureAutomationWillStartReplay()
-        guard hostStillTargets(target) else {
+        if let blocker = replayBlocker(for: target) {
             host?.captureAutomationDidEndReplay()
-            throw CaptureAutomationError.simulatorUnavailable
+            throw blocker
         }
         let requestID = UUID()
         replayRequest = ReplayRequest(
@@ -303,16 +305,19 @@ final class CaptureAutomationController {
               case .replaying = state else { return }
         if outcome == .completed,
            let replayRequest,
-           replayRequest.loops,
-           hostStillTargets(replayRequest.target) {
-            do {
-                try startReplayCycle()
-                logger.info(
-                    "gesture replay loop restarted name=\(replayRequest.stored.recording.name)"
-                )
-                return
-            } catch {
-                logger.error("gesture replay loop failed: \(error)")
+           replayRequest.loops {
+            if let blocker = replayBlocker(for: replayRequest.target) {
+                logger.info("gesture replay loop ended: \(blocker)")
+            } else {
+                do {
+                    try startReplayCycle()
+                    logger.info(
+                        "gesture replay loop restarted name=\(replayRequest.stored.recording.name)"
+                    )
+                    return
+                } catch {
+                    logger.error("gesture replay loop failed: \(error)")
+                }
             }
         }
 
@@ -336,14 +341,19 @@ final class CaptureAutomationController {
         )
     }
 
-    /// Whether the host can still run a replay that was admitted against `target`.
+    /// Why a replay admitted against `target` can no longer run, or nil when it still can.
     /// Both replay boundaries — starting a replay and restarting a loop cycle — ask this,
     /// because a device or orientation change has to end the replay rather than let the
     /// next cycle silently re-scale onto whatever the host targets now.
-    private func hostStillTargets(_ target: SimulatorTarget) -> Bool {
+    private func replayBlocker(for target: SimulatorTarget) -> CaptureAutomationError? {
         let context = currentContext
-        guard context.isOperational, let currentTarget = context.target else { return false }
-        return SimulatorAutomationTarget.canContinue(from: target, to: currentTarget)
+        guard context.isOperational, let currentTarget = context.target else {
+            return .simulatorUnavailable
+        }
+        guard SimulatorAutomationTarget.canContinue(from: target, to: currentTarget) else {
+            return .targetChanged
+        }
+        return nil
     }
 
     private var hasStoredRecording: Bool {

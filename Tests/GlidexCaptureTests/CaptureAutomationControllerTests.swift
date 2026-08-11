@@ -81,7 +81,7 @@ struct CaptureAutomationControllerTests {
             )
         }
 
-        #expect(throws: CaptureAutomationError.self) {
+        #expect(throws: CaptureAutomationError.simulatorUnavailable) {
             try harness.controller.replayRecording(
                 harness.portableRecording(),
                 playbackRate: 1,
@@ -95,6 +95,31 @@ struct CaptureAutomationControllerTests {
         #expect(harness.replayDriver.stopCount == 0)
         #expect(harness.controller.state == .idle(hasRecording: false))
         #expect(states.isEmpty)
+    }
+
+    @Test("a target change during the live input boundary reports itself distinctly")
+    func replayBoundaryReportsTargetChange() throws {
+        let harness = try makeHarness()
+        defer { harness.cleanup() }
+        harness.host.onReplayWillStart = { [weak host = harness.host] in
+            // Still operational, still attached — only the orientation moved, which the
+            // prepared plan is already scaled against.
+            host?.captureAutomationContext = CaptureAutomationContext(
+                isOperational: true,
+                target: makeTarget(size: SimulatorPointSize(width: 200, height: 100))
+            )
+        }
+
+        #expect(throws: CaptureAutomationError.targetChanged) {
+            try harness.controller.replayRecording(
+                harness.portableRecording(),
+                playbackRate: 1,
+                loops: false
+            )
+        }
+
+        #expect(harness.replayDriver.playAttempts == 0)
+        #expect(harness.controller.state == .idle(hasRecording: false))
     }
 
     @Test("every replay outcome closes its boundary and state exactly once")
