@@ -3,7 +3,7 @@ import ApplicationServices
 import GlidexCore
 
 @MainActor
-final class CaptureSession: CaptureAutomationHost, OptionAnchorHost {
+final class CaptureSession: CaptureAutomationHost, OptionAnchorHost, RawTouchStreamHost {
     private static let fallbackSimulatorSize = SimulatorPointSize(width: 402, height: 874)
 
     private let logger: Logger
@@ -21,10 +21,7 @@ final class CaptureSession: CaptureAutomationHost, OptionAnchorHost {
     private let optionAnchor: OptionAnchorController
     private let calibrationStore: CalibrationProfileStore
 
-    private var rawTouchStream: MultitouchSupportRawTouchStream?
-    private var rawStreamGeneration = 0
-    private let rawTouchIngress = RawTouchIngressTracker()
-    private var rawTouchAdmission = RawTouchAdmissionMachine()
+    private let rawTouch: RawTouchStreamController
     private var retryTimer: Timer?
     private var stateObserver: UUID?
     private var selectedTarget: SimulatorTarget?
@@ -87,10 +84,12 @@ final class CaptureSession: CaptureAutomationHost, OptionAnchorHost {
         self.optionAnchor = OptionAnchorController(state: state)
         self.calibrationStore = CalibrationProfileStore()
         self.windowTracker = SimulatorWindowTracker(logger: logger)
+        self.rawTouch = RawTouchStreamController(logger: logger)
         self.lastEnabled = state.snapshot.preferences.isEnabled
         self.lastCalibrationMode = state.snapshot.isCalibrationMode
         self.automation.host = self
         self.optionAnchor.host = self
+        self.rawTouch.host = self
         self.automation.onStateChange = { [weak self] automationState in
             guard let self else { return }
             optionAnchor.refresh()
@@ -175,12 +174,12 @@ final class CaptureSession: CaptureAutomationHost, OptionAnchorHost {
             hostBundleURL: lastHostTarget?.hostBundleURL,
             hostDetected: lastHostTarget != nil,
             bootedSimulatorCount: availableSimulators.count,
-            rawTouchStreamRunning: rawTouchStream != nil,
+            rawTouchStreamRunning: rawTouch.isRunning,
             hidTargetReady: selectedTarget != nil && state.snapshot.status == .active
         )
         return CaptureDiagnostics(
             snapshot: state.snapshot,
-            rawTouchStreamRunning: rawTouchStream != nil,
+            rawTouchStreamRunning: rawTouch.isRunning,
             windowTrackingRunning: windowTracker.isFollowing,
             hostDescriptor: lastHostTarget?.descriptor,
             overlayFrame: overlay.frame,
@@ -202,7 +201,7 @@ final class CaptureSession: CaptureAutomationHost, OptionAnchorHost {
         overlay.onInputDeactivated = { [weak self] in
             guard let self else { return }
             coordinator.cancelAll(reason: "overlay input deactivated")
-            retireRawTouchSequence(.overlayInputDeactivated)
+            rawTouch.retire(.overlayInputDeactivated)
         }
         overlay.onMouseDown = { [weak self] point in
             guard let self, canInjectInput else { return }
@@ -246,9 +245,9 @@ final class CaptureSession: CaptureAutomationHost, OptionAnchorHost {
         coordinator.setMode(snapshot.preferences.inputMode)
         coordinator.setAnchorLocked(snapshot.anchorLockState == .locked)
         if coordinator.mode != previousMode {
-            retireRawTouchSequence(.inputModeChanged)
+            rawTouch.retire(.inputModeChanged)
         } else if coordinator.isAnchorLocked != previousAnchorLock {
-            retireRawTouchSequence(.anchorLockChanged)
+            rawTouch.retire(.anchorLockChanged)
         }
         optionAnchor.refresh()
 
@@ -268,10 +267,10 @@ final class CaptureSession: CaptureAutomationHost, OptionAnchorHost {
         } else if enteredCalibration {
             automation.cancelActiveAutomation()
             coordinator.cancelAll(reason: "calibration started")
-            retireRawTouchSequence(.calibrationStarted)
+            rawTouch.retire(.calibrationStarted)
             windowTracker.stop()
         } else if exitedCalibration {
-            retireRawTouchSequence(.calibrationEnded)
+            rawTouch.retire(.calibrationEnded)
             resumeAfterCalibration()
         }
     }
@@ -374,7 +373,7 @@ final class CaptureSession: CaptureAutomationHost, OptionAnchorHost {
                 inputBoundary: nil,
                 activate: false
             )
-            guard startRawTouchStream() else { return }
+            guard rawTouch.start() else { return }
             startWindowTracking(for: target, hostTarget: tracked)
             retryTimer?.invalidate()
             retryTimer = nil
@@ -382,31 +381,6 @@ final class CaptureSession: CaptureAutomationHost, OptionAnchorHost {
             logger.info("capture session active target=\(target.name) udid=\(target.udid)")
         } catch {
             fail(.hidInitialization(String(describing: error)), retry: true)
-        }
-    }
-
-    private func startRawTouchStream() -> Bool {
-        guard rawTouchStream == nil else { return true }
-        rawStreamGeneration += 1
-        let generation = rawStreamGeneration
-        rawTouchIngress.beginStream(generation: generation)
-        let ingress = rawTouchIngress
-        let stream = MultitouchSupportRawTouchStream(logger: logger) { [weak self] frame in
-            guard let observation = ingress.observe(frame, generation: generation) else { return }
-            DispatchQueue.main.async {
-                guard let self,
-                      self.rawStreamGeneration == generation,
-                      ingress.isCurrent(observation) else { return }
-                self.handleRawTouchFrame(frame)
-            }
-        }
-        do {
-            try stream.start(source: .default, mode: 0)
-            rawTouchStream = stream
-            return true
-        } catch {
-            fail(.multitouchUnavailable(String(describing: error)), retry: true)
-            return false
         }
     }
 
@@ -496,7 +470,7 @@ final class CaptureSession: CaptureAutomationHost, OptionAnchorHost {
                 target = prepared.target
                 preparedTarget = prepared
                 coordinator.prepareForDeviceChange()
-                retireRawTouchSequence(.deviceChanged)
+                rawTouch.retire(.deviceChanged)
                 state.resetAnchorLockForAttachment()
             }
 
@@ -624,7 +598,7 @@ final class CaptureSession: CaptureAutomationHost, OptionAnchorHost {
             }
             if let inputBoundary {
                 coordinator.cancelAll(reason: reason)
-                retireRawTouchSequence(inputBoundary)
+                rawTouch.retire(inputBoundary)
             }
             selectedTarget = orientedTarget
             lastTrackedFrame = tracked.frame
@@ -702,14 +676,7 @@ final class CaptureSession: CaptureAutomationHost, OptionAnchorHost {
             coordinator.prepareForDeviceChange()
             optionAnchor.deactivate()
             state.setActiveTouches([])
-            rawTouchStream?.stop()
-            rawTouchStream = nil
-            let ingressFence = rawTouchIngress.endStream(generation: rawStreamGeneration)
-            rawStreamGeneration += 1
-            rawTouchAdmission.retire(
-                .streamStopped,
-                activeContactCount: ingressFence.activeContactCount
-            )
+            rawTouch.stop()
             windowTracker.stop()
         }
     }
@@ -757,13 +724,13 @@ final class CaptureSession: CaptureAutomationHost, OptionAnchorHost {
 
     func captureAutomationWillStartReplay() {
         coordinator.cancelAll(reason: "gesture replay started")
-        retireRawTouchSequence(.replayStarted)
+        rawTouch.retire(.replayStarted)
         optionAnchor.deactivate()
         state.setActiveTouches([])
     }
 
     func captureAutomationDidEndReplay() {
-        retireRawTouchSequence(.replayEnded)
+        rawTouch.retire(.replayEnded)
     }
 
     private var canOperateAutomation: Bool {
@@ -773,29 +740,26 @@ final class CaptureSession: CaptureAutomationHost, OptionAnchorHost {
             !isInvalidatingAutomationContext
     }
 
-    private func handleRawTouchFrame(_ frame: RawTouchFrame) {
-        let action = rawTouchAdmission.consume(
-            frame,
-            inputAvailable: canInjectInput,
-            startThreshold: state.snapshot.preferences.inputMode.rawInputStartContactCount,
-            authorizeStart: allowsNewInputAtPointer
-        )
-        switch action {
-        case .forward:
-            coordinator.handleRawFrame(frame)
-        case .ignore:
-            break
-        case .cancelAndIgnore:
-            coordinator.cancelAll(reason: "raw touch sequence suppressed")
-        }
+    var rawTouchInputAvailable: Bool { canInjectInput }
+
+    var rawTouchStartThreshold: Int {
+        state.snapshot.preferences.inputMode.rawInputStartContactCount
     }
 
-    private func retireRawTouchSequence(_ boundary: RawTouchAdmissionMachine.Boundary) {
-        let ingressFence = rawTouchIngress.fence()
-        rawTouchAdmission.retire(
-            boundary,
-            activeContactCount: ingressFence.activeContactCount
-        )
+    func rawTouchAuthorizesStart() -> Bool {
+        allowsNewInputAtPointer()
+    }
+
+    func rawTouchDidAdmit(_ frame: RawTouchFrame) {
+        coordinator.handleRawFrame(frame)
+    }
+
+    func rawTouchDidSuppressSequence() {
+        coordinator.cancelAll(reason: "raw touch sequence suppressed")
+    }
+
+    func rawTouchStreamDidFail(_ error: GlidexRuntimeError) {
+        fail(error, retry: true)
     }
 
     private func allowsNewInputAtPointer() -> Bool {
