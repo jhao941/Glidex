@@ -393,6 +393,16 @@ public final class GlidexAppState {
         commit(next)
     }
 
+    package func setOptionAnchorPresentation(
+        availability: OptionAnchorAvailability,
+        indicator: AnchorIndicatorState
+    ) {
+        var next = snapshot
+        next.optionAnchorAvailability = availability
+        next.anchorIndicator = indicator
+        commit(next)
+    }
+
     public func transition(to status: GlidexRuntimeStatus, target: SimulatorTarget? = nil) {
         var next = snapshot
         next.target = target

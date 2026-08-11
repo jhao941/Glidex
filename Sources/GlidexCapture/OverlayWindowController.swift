@@ -24,6 +24,7 @@ final class OverlayWindowController {
     var onMouseDragged: ((CapturePoint) -> Void)?
     var onMouseUp: ((CapturePoint) -> Void)?
     var onMouseMoved: ((CapturePoint) -> Void)?
+    var onMouseExited: (() -> Void)?
     var onCalibrationFrameChange: ((CGRect) -> Void)?
 
     init(
@@ -122,6 +123,9 @@ final class OverlayWindowController {
         }
         captureView.onMouseMoved = { [weak self] point in
             self?.onMouseMoved?(point)
+        }
+        captureView.onMouseExited = { [weak self] in
+            self?.onMouseExited?()
         }
     }
 

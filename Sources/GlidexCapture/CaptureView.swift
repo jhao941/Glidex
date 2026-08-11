@@ -13,6 +13,7 @@ final class CaptureView: NSView {
     var onMouseDragged: ((CapturePoint) -> Void)?
     var onMouseUp: ((CapturePoint) -> Void)?
     var onMouseMoved: ((CapturePoint) -> Void)?
+    var onMouseExited: (() -> Void)?
 
     private var presentation = OverlayPresentation(snapshot: GlidexAppSnapshot())
     private var mouseTrackingArea: NSTrackingArea?
@@ -82,6 +83,10 @@ final class CaptureView: NSView {
 
     override func mouseMoved(with event: NSEvent) {
         onMouseMoved?(CapturePoint(convert(event.locationInWindow, from: nil)))
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        onMouseExited?()
     }
 
     private func logMouseEvent(_ event: NSEvent, phase: MouseEventPhase) {

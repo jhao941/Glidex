@@ -3,7 +3,7 @@ import ApplicationServices
 import GlidexCore
 
 @MainActor
-final class CaptureSession: CaptureAutomationHost {
+final class CaptureSession: CaptureAutomationHost, OptionAnchorHost {
     private static let fallbackSimulatorSize = SimulatorPointSize(width: 402, height: 874)
 
     private let logger: Logger
@@ -15,6 +15,7 @@ final class CaptureSession: CaptureAutomationHost {
     private let coordinator: GestureCoordinator
     private let windowTracker: SimulatorWindowTracker
     private let automation: CaptureAutomationController
+    private let optionAnchor: OptionAnchorController
     private let calibrationStore: CalibrationProfileStore
 
     private var rawTouchStream: MultitouchSupportRawTouchStream?
@@ -33,15 +34,12 @@ final class CaptureSession: CaptureAutomationHost {
     private var lastEnabled: Bool
     private var lastCalibrationMode: Bool
     private var isAttaching = false
-    private var globalModifierMonitor: Any?
-    private var localModifierMonitor: Any?
-    private var globalShortcutMonitor: Any?
-    private var localShortcutMonitor: Any?
+    private var automationStateChangeHandler: ((CaptureAutomationState) -> Void)?
     private(set) var availableSimulators: [BootedSimulatorRecord] = []
     var automationState: CaptureAutomationState { automation.state }
     var onAutomationStateChange: ((CaptureAutomationState) -> Void)? {
-        get { automation.onStateChange }
-        set { automation.onStateChange = newValue }
+        get { automationStateChangeHandler }
+        set { automationStateChangeHandler = newValue }
     }
     var onAvailableSimulatorsChange: (([BootedSimulatorRecord]) -> Void)? {
         didSet { onAvailableSimulatorsChange?(availableSimulators) }
@@ -82,11 +80,18 @@ final class CaptureSession: CaptureAutomationHost {
             replayDriver: replayEngine,
             recordingStore: recordingStore
         )
+        self.optionAnchor = OptionAnchorController(state: state)
         self.calibrationStore = CalibrationProfileStore()
         self.windowTracker = SimulatorWindowTracker(logger: logger)
         self.lastEnabled = state.snapshot.preferences.isEnabled
         self.lastCalibrationMode = state.snapshot.isCalibrationMode
         self.automation.host = self
+        self.optionAnchor.host = self
+        self.automation.onStateChange = { [weak self] automationState in
+            guard let self else { return }
+            optionAnchor.refresh()
+            automationStateChangeHandler?(automationState)
+        }
 
         configureCallbacks()
         stateObserver = state.observe { [weak self] snapshot in
@@ -95,7 +100,7 @@ final class CaptureSession: CaptureAutomationHost {
     }
 
     func start() {
-        installModifierMonitors()
+        optionAnchor.start()
         guard state.snapshot.preferences.isEnabled else { return }
         attemptAttach(promptForAccessibility: true)
     }
@@ -242,7 +247,7 @@ final class CaptureSession: CaptureAutomationHost {
     func shutdown() {
         retryTimer?.invalidate()
         retryTimer = nil
-        removeModifierMonitors()
+        optionAnchor.stop()
         stopActiveInput(reason: "application shutdown")
         windowTracker.shutdown()
         overlay.hide()
@@ -267,22 +272,22 @@ final class CaptureSession: CaptureAutomationHost {
             coordinator.endMouse(at: point)
         }
         overlay.onMouseMoved = { [weak self] _ in
-            guard let self, canInjectInput else { return }
-            if isOptionPressed {
-                refreshOptionPreview()
-            }
+            self?.optionAnchor.handlePointerChanged()
+        }
+        overlay.onMouseExited = { [weak self] in
+            self?.optionAnchor.handlePointerExited()
         }
         overlay.onCalibrationFrameChange = { [weak self] frame in
             self?.finishCalibration(frame: frame)
         }
         coordinator.onStateChange = { [weak self] in
-            self?.refreshAnchorIndicator()
+            self?.optionAnchor.refreshAnchorIndicator()
         }
         sink.onError = { [weak self] message in
             self?.fail(.hidInitialization(message))
         }
         coordinator.setRawGestureInputProvider { [weak self] in
-            self?.currentRawGestureInputSample() ?? .none
+            self?.optionAnchor.currentInputSample() ?? .none
         }
         windowTracker.onHostApplicationActivated = { [weak self] ownerPID in
             self?.handleHostApplicationActivated(ownerPID: ownerPID)
@@ -300,8 +305,7 @@ final class CaptureSession: CaptureAutomationHost {
         } else if coordinator.isAnchorLocked != previousAnchorLock {
             retireRawTouchSequence(.anchorLockChanged)
         }
-        refreshAnchorIndicator()
-        refreshOptionPreview()
+        optionAnchor.refresh()
 
         let becameEnabled = snapshot.preferences.isEnabled && !lastEnabled
         let becameDisabled = !snapshot.preferences.isEnabled && lastEnabled
@@ -336,7 +340,7 @@ final class CaptureSession: CaptureAutomationHost {
             fail(.accessibilityPermission, retry: true)
             return
         }
-        installModifierMonitors()
+        optionAnchor.start()
 
         let devices: [BootedSimulatorRecord]
         do {
@@ -674,11 +678,11 @@ final class CaptureSession: CaptureAutomationHost {
         )
         coordinator.updateMapper(geometry.mapper)
         state.setActiveTouches([])
-        refreshAnchorIndicator()
+        optionAnchor.refreshAnchorIndicator()
         if activate {
             state.transition(to: .active, target: orientedTarget)
         }
-        refreshOptionPreview()
+        optionAnchor.refresh()
     }
 
     private func finishCalibration(frame: CGRect) {
@@ -696,7 +700,7 @@ final class CaptureSession: CaptureAutomationHost {
         selectedTarget = nativeTarget.withPointSize(geometry.simulatorSize)
         coordinator.updateMapper(geometry.mapper)
         state.setActiveTouches([])
-        refreshAnchorIndicator()
+        optionAnchor.refreshAnchorIndicator()
         state.transition(to: .active, target: selectedTarget)
     }
 
@@ -736,8 +740,8 @@ final class CaptureSession: CaptureAutomationHost {
     private func stopActiveInput(reason: String) {
         automation.cancelActiveAutomation()
         coordinator.prepareForDeviceChange()
-        state.setOptionAnchorAvailability(.inactive)
-        state.clearIndicators()
+        optionAnchor.deactivate()
+        state.setActiveTouches([])
         rawTouchStream?.stop()
         rawTouchStream = nil
         let ingressFence = rawTouchIngress.endStream(generation: rawStreamGeneration)
@@ -775,8 +779,8 @@ final class CaptureSession: CaptureAutomationHost {
     func captureAutomationWillStartReplay() {
         coordinator.cancelAll(reason: "gesture replay started")
         retireRawTouchSequence(.replayStarted)
-        state.setOptionAnchorAvailability(.inactive)
-        state.clearIndicators()
+        optionAnchor.deactivate()
+        state.setActiveTouches([])
     }
 
     func captureAutomationDidEndReplay() {
@@ -787,10 +791,6 @@ final class CaptureSession: CaptureAutomationHost {
         state.snapshot.preferences.isEnabled &&
             state.snapshot.status == .active &&
             !state.snapshot.isCalibrationMode
-    }
-
-    private var isOptionPressed: Bool {
-        CGEventSource.flagsState(.combinedSessionState).contains(.maskAlternate)
     }
 
     private func handleRawTouchFrame(_ frame: RawTouchFrame) {
@@ -829,113 +829,16 @@ final class CaptureSession: CaptureAutomationHost {
         )
     }
 
-    private func currentRawGestureInputSample() -> GestureInputSample {
-        let desktopPoint = DesktopPoint(NSEvent.mouseLocation)
-        let capturePoint = overlay.capturePoint(fromDesktop: desktopPoint)
-        let optionPressed = isOptionPressed
-        updateOptionPreview(
-            optionPressed: optionPressed,
-            capturePoint: capturePoint
-        )
-        return GestureInputSample(
-            optionPressed: optionPressed,
-            globalMouseLocation: desktopPoint,
-            captureMouseLocation: capturePoint
-        )
+    var optionAnchorInputAvailable: Bool { canInjectInput }
+
+    var optionAnchorFixedPoint: SimulatorPoint? { coordinator.virtualFingerPoint }
+
+    func optionAnchorCapturePoint(fromDesktop point: DesktopPoint) -> CapturePoint? {
+        overlay.capturePoint(fromDesktop: point)
     }
 
-    private func refreshOptionPreview() {
-        guard state.snapshot.preferences.inputMode == .navigate, canInjectInput else {
-            state.setOptionAnchorAvailability(.inactive)
-            refreshAnchorIndicator()
-            return
-        }
-        let desktopPoint = DesktopPoint(NSEvent.mouseLocation)
-        updateOptionPreview(
-            optionPressed: isOptionPressed,
-            capturePoint: overlay.capturePoint(fromDesktop: desktopPoint)
-        )
-    }
-
-    private func updateOptionPreview(optionPressed: Bool, capturePoint: CapturePoint?) {
-        guard state.snapshot.preferences.inputMode == .navigate, optionPressed else {
-            state.setOptionAnchorAvailability(.inactive)
-            refreshAnchorIndicator()
-            return
-        }
-        guard let capturePoint,
-              let simulatorPoint = coordinator.simulatorPoint(fromCapture: capturePoint) else {
-            state.setOptionAnchorAvailability(.outsideSimulator)
-            state.setAnchorIndicator(.none)
-            return
-        }
-        state.setOptionAnchorAvailability(.available(simulatorPoint))
-        state.setAnchorIndicator(.temporary(simulatorPoint))
-    }
-
-    private func refreshAnchorIndicator() {
-        if case let .available(point) = state.snapshot.optionAnchorAvailability {
-            state.setAnchorIndicator(.temporary(point))
-            return
-        }
-        let mode = state.snapshot.preferences.inputMode
-        if (mode == .point || mode == .edge), let point = coordinator.virtualFingerPoint {
-            state.setAnchorIndicator(.fixed(point))
-        } else {
-            state.setAnchorIndicator(.none)
-        }
-    }
-
-    private func installModifierMonitors() {
-        if globalModifierMonitor == nil {
-            globalModifierMonitor = NSEvent.addGlobalMonitorForEvents(matching: .flagsChanged) { [weak self] _ in
-                Task { @MainActor [weak self] in self?.refreshOptionPreview() }
-            }
-        }
-        if localModifierMonitor == nil {
-            localModifierMonitor = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
-                self?.refreshOptionPreview()
-                return event
-            }
-        }
-        if globalShortcutMonitor == nil {
-            globalShortcutMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
-                guard Self.isDirectTouchShortcut(event) else { return }
-                Task { @MainActor [weak self] in self?.state.toggleDirectTouchMode() }
-            }
-        }
-        if localShortcutMonitor == nil {
-            localShortcutMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-                guard Self.isDirectTouchShortcut(event) else { return event }
-                self?.state.toggleDirectTouchMode()
-                return nil
-            }
-        }
-    }
-
-    private func removeModifierMonitors() {
-        if let globalModifierMonitor {
-            NSEvent.removeMonitor(globalModifierMonitor)
-            self.globalModifierMonitor = nil
-        }
-        if let localModifierMonitor {
-            NSEvent.removeMonitor(localModifierMonitor)
-            self.localModifierMonitor = nil
-        }
-        if let globalShortcutMonitor {
-            NSEvent.removeMonitor(globalShortcutMonitor)
-            self.globalShortcutMonitor = nil
-        }
-        if let localShortcutMonitor {
-            NSEvent.removeMonitor(localShortcutMonitor)
-            self.localShortcutMonitor = nil
-        }
-    }
-
-    private static func isDirectTouchShortcut(_ event: NSEvent) -> Bool {
-        let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-        return event.charactersIgnoringModifiers?.lowercased() == "d" &&
-            modifiers == [.control, .option]
+    func optionAnchorSimulatorPoint(fromCapture point: CapturePoint) -> SimulatorPoint? {
+        coordinator.simulatorPoint(fromCapture: point)
     }
 }
 
