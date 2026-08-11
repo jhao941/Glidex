@@ -156,6 +156,80 @@ struct GestureReplayEngineTests {
         #expect(engine.state == .idle)
     }
 
+    @Test("engine rejects unsafe playback timing before starting")
+    func rejectsUnsafePlaybackTiming() {
+        let engine = GestureReplayEngine(sink: ReplayEngineSink())
+        let sample = recording(id: UUID())
+
+        for rate: Double in [0, -1, .nan, .infinity, -.infinity] {
+            #expect(throws: GestureReplayError.invalidPlaybackRate) {
+                try engine.play(
+                    sample,
+                    targetScreen: SimulatorPointSize(width: 200, height: 400),
+                    playbackRate: rate
+                )
+            }
+        }
+        #expect(throws: GestureReplayError.playbackDurationLimitExceeded(maximumSeconds: 3_600)) {
+            try engine.play(
+                sample,
+                targetScreen: SimulatorPointSize(width: 200, height: 400),
+                playbackRate: 1e-300
+            )
+        }
+        #expect(engine.state == .idle)
+    }
+
+    @Test("replay plan rejects recordings beyond the event budget before mapping")
+    func rejectsEventLimit() {
+        let id = UUID()
+        let repeated = event(id: id, time: 0, phase: .begin)
+        let oversized = customRecording(
+            id: id,
+            events: Array(
+                repeating: repeated,
+                count: GestureReplayLimits.maximumEventCount + 1
+            )
+        )
+
+        #expect(throws: GestureReplayError.recordingEventLimitExceeded(maximum: 100_000)) {
+            try GestureReplayPlan(
+                recording: oversized,
+                targetScreen: SimulatorPointSize(width: 200, height: 400)
+            )
+        }
+    }
+
+    @Test("replay preparation accepts exact event and playback duration budgets")
+    func acceptsReplayBudgets() throws {
+        let id = UUID()
+        var events = [event(id: id, time: 0, phase: .begin)]
+        events.append(contentsOf: repeatElement(
+            event(id: id, time: 3_600, phase: .update),
+            count: GestureReplayLimits.maximumEventCount - 2
+        ))
+        events.append(event(id: id, time: 3_600, phase: .end))
+        let recording = customRecording(id: id, events: events)
+
+        _ = try GestureReplayEngine.prepare(
+            recording,
+            targetScreen: SimulatorPointSize(width: 200, height: 400),
+            playbackRate: 1
+        )
+
+        let tooLong = customRecording(id: id, events: [
+            event(id: id, time: 0, phase: .begin),
+            event(id: id, time: 3_600.1, phase: .end),
+        ])
+        #expect(throws: GestureReplayError.playbackDurationLimitExceeded(maximumSeconds: 3_600)) {
+            try GestureReplayEngine.prepare(
+                tooLong,
+                targetScreen: SimulatorPointSize(width: 200, height: 400),
+                playbackRate: 1
+            )
+        }
+    }
+
     @Test("stopping cancels active replay touches exactly once")
     func stopCancels() async throws {
         let sink = ReplayEngineSink()

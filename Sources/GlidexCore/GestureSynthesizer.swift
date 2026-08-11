@@ -29,15 +29,15 @@ enum GestureSynthesizer {
         return steps
     }
 
-    static func drag(from: CGPoint, to: CGPoint, duration: TimeInterval, delta: CGFloat = 10) -> [Step] {
-        let distance = hypot(to.x - from.x, to.y - from.y)
-        let effectiveDelta = delta > 0 ? delta : 10
-        let steps = max(1, Int(distance / effectiveDelta))
+    static func drag(from: CGPoint, to: CGPoint, duration: TimeInterval, delta: CGFloat = 10) throws -> [Step] {
+        try GestureCommandValidation.validateGestureDuration(duration, label: "drag duration")
+        let steps = try GestureCommandValidation.dragStepCount(from: from, to: to, delta: delta)
         let dx = (to.x - from.x) / CGFloat(steps)
         let dy = (to.y - from.y) / CGFloat(steps)
         let stepDelay = duration / Double(steps + 2)
 
         var sequence: [Step] = []
+        sequence.reserveCapacity(2 * steps + 5)
         for index in 0...steps {
             let point = CGPoint(x: from.x + dx * CGFloat(index), y: from.y + dy * CGFloat(index))
             sequence.append(.singleTouch(point: point, direction: .down, description: "drag down[\(index)] point=(\(point.x), \(point.y))"))
@@ -51,12 +51,12 @@ enum GestureSynthesizer {
         return sequence
     }
 
-    static func pinch(center: CGPoint, scale: Double, duration: TimeInterval, radius: CGFloat = 40, delta: CGFloat = 10) -> [Step] {
+    static func pinch(center: CGPoint, scale: Double, duration: TimeInterval, radius: CGFloat = 40, delta: CGFloat = 10) throws -> [Step] {
+        try GestureCommandValidation.validatePoint(center, label: "pinch center")
+        try GestureCommandValidation.validateGestureDuration(duration, label: "pinch duration")
+        let steps = try GestureCommandValidation.pinchStepCount(scale: scale, radius: radius, delta: delta)
         let startRadius = radius
         let endRadius = radius * CGFloat(scale)
-        let fingerDistance = abs(endRadius - startRadius)
-        let effectiveDelta = delta > 0 ? delta : 10
-        let steps = max(2, Int(fingerDistance / effectiveDelta))
         let stepDelay = duration / Double(steps + 2)
         let radiusStep = (endRadius - startRadius) / CGFloat(steps)
 
@@ -68,6 +68,7 @@ enum GestureSynthesizer {
         }
 
         var sequence: [Step] = []
+        sequence.reserveCapacity(2 * steps + 5)
         let start = fingers(radius: startRadius)
         sequence.append(.twoFingerTouch(finger1: start.0, finger2: start.1, direction: .down, description: "pinch began a=(\(start.0.x), \(start.0.y)) b=(\(start.1.x), \(start.1.y))"))
         sequence.append(.delay(stepDelay, description: "pinch delay[0] duration=\(stepDelay)"))

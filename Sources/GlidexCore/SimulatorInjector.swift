@@ -36,6 +36,7 @@ public final class SimulatorInjector: @unchecked Sendable {
     }
 
     public func multitouchProbe(duration: TimeInterval, mode: Int32, source: MultitouchProbeSource) throws {
+        try GestureCommandValidation.validateProbeDuration(duration, label: "probe duration")
         let probe = MultitouchSupportProbe(logger: logger, loader: loader)
         try probe.run(options: MultitouchProbeOptions(duration: duration, mode: mode, source: source))
     }
@@ -76,24 +77,31 @@ public final class SimulatorInjector: @unchecked Sendable {
     }
 
     public func tap(at point: CGPoint) throws {
+        try GestureCommandValidation.validatePoint(point, label: "tap point")
         let simulator = try selectTarget()
         let simDevice = try resolver.resolveSimDevice(udid: simulator.udid)
         try backend.attemptTap(on: simulator, simDevice: simDevice, point: point)
     }
 
     public func digitizerTap(at point: CGPoint) throws {
+        try GestureCommandValidation.validatePoint(point, label: "digitizer tap point")
         let simulator = try selectTarget()
         let simDevice = try resolver.resolveSimDevice(udid: simulator.udid)
         try backend.attemptDigitizerTap(on: simulator, simDevice: simDevice, point: point)
     }
 
     public func drag(from: CGPoint, to: CGPoint, duration: TimeInterval) throws {
+        try GestureCommandValidation.validateGestureDuration(duration, label: "drag duration")
+        _ = try GestureCommandValidation.dragStepCount(from: from, to: to)
         let simulator = try selectTarget()
         let simDevice = try resolver.resolveSimDevice(udid: simulator.udid)
         try backend.attemptDrag(on: simulator, simDevice: simDevice, from: from, to: to, duration: duration)
     }
 
     public func pinch(center: CGPoint, scale: Double, duration: TimeInterval) throws {
+        try GestureCommandValidation.validatePoint(center, label: "pinch center")
+        try GestureCommandValidation.validateGestureDuration(duration, label: "pinch duration")
+        _ = try GestureCommandValidation.pinchStepCount(scale: scale)
         let simulator = try selectTarget()
         let simDevice = try resolver.resolveSimDevice(udid: simulator.udid)
         try backend.attemptPinch(on: simulator, simDevice: simDevice, center: center, scale: scale, duration: duration)

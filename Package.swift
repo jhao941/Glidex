@@ -33,9 +33,13 @@ let package = Package(
                 .linkedFramework("Foundation"),
             ]
         ),
+        .target(
+            name: "GlidexCLIKit",
+            dependencies: ["GlidexCore"]
+        ),
         .executableTarget(
             name: "glidex",
-            dependencies: ["GlidexCore"],
+            dependencies: ["GlidexCLIKit", "GlidexCore"],
             path: "Sources/glidexCLI"
         ),
         .executableTarget(
@@ -57,6 +61,10 @@ let package = Package(
         .testTarget(
             name: "GlidexCaptureTests",
             dependencies: ["GlidexCapture", "GlidexCore"]
+        ),
+        .testTarget(
+            name: "GlidexCLITests",
+            dependencies: ["GlidexCLIKit", "GlidexCore"]
         ),
     ]
 )

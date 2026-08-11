@@ -5,8 +5,8 @@ import Testing
 @Suite("HID gesture step executor")
 struct HIDGestureStepExecutorTests {
     @Test("a failed gesture skips movement and delay but still releases touch")
-    func failureStillReleasesTouch() {
-        let steps = GestureSynthesizer.drag(
+    func failureStillReleasesTouch() throws {
+        let steps = try GestureSynthesizer.drag(
             from: CGPoint(x: 10, y: 20),
             to: CGPoint(x: 50, y: 20),
             duration: 0.5,

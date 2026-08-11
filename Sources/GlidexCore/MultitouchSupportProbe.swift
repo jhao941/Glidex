@@ -13,7 +13,7 @@ public struct MultitouchProbeOptions: Sendable {
     }
 }
 
-public enum MultitouchProbeSource: String, Sendable {
+public enum MultitouchProbeSource: String, Equatable, Sendable {
     case list
     case `default`
     case both

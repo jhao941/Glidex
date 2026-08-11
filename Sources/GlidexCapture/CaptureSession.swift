@@ -293,6 +293,14 @@ final class CaptureSession {
         guard let target = selectedTarget else {
             throw CaptureAutomationError.simulatorUnavailable
         }
+        guard replayEngine.state == .idle else {
+            throw GestureReplayError.alreadyReplaying
+        }
+        let prepared = try GestureReplayEngine.prepare(
+            stored.recording,
+            targetScreen: target.pointSize,
+            playbackRate: playbackRate
+        )
 
         coordinator.cancelAll(reason: "gesture replay started")
         retireRawTouchSequence(.replayStarted)
@@ -305,7 +313,7 @@ final class CaptureSession {
             loops: loops
         )
         do {
-            try startReplayCycle(target: target)
+            try startReplayCycle(target: target, prepared: prepared)
             logger.info("gesture replay started name=\(stored.recording.name) events=\(stored.recording.events.count)")
         } catch {
             replayRequest = nil
@@ -315,13 +323,22 @@ final class CaptureSession {
         }
     }
 
-    private func startReplayCycle(target: SimulatorTarget) throws {
+    private func startReplayCycle(
+        target: SimulatorTarget,
+        prepared: PreparedGestureReplay? = nil
+    ) throws {
         guard let replayRequest else { return }
-        try replayEngine.play(
-            replayRequest.stored.recording,
-            targetScreen: target.pointSize,
-            playbackRate: replayRequest.playbackRate
-        ) { [weak self] outcome in
+        let cycle: PreparedGestureReplay
+        if let prepared {
+            cycle = prepared
+        } else {
+            cycle = try GestureReplayEngine.prepare(
+                replayRequest.stored.recording,
+                targetScreen: target.pointSize,
+                playbackRate: replayRequest.playbackRate
+            )
+        }
+        try replayEngine.play(cycle) { [weak self] outcome in
             self?.finishReplay(outcome)
         }
     }

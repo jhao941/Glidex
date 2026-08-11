@@ -129,7 +129,11 @@ final class IndigoHIDBackend: @unchecked Sendable {
         let metrics = resolveScreenMetrics(for: simDevice, fallback: simulator)
         logger.info("attempting drag backend=indigo-digitizer-touch simulator=\(simulator.udid)")
         logger.info("touch_lifecycle=down,interpolated-down+delay,final-repeat-down,up from=(\(from.x), \(from.y)) to=(\(to.x), \(to.y)) duration=\(duration)")
-        try execute(GestureSynthesizer.drag(from: from, to: to, duration: duration), metrics: metrics, hidClient: hidClient)
+        try execute(
+            GestureSynthesizer.drag(from: from, to: to, duration: duration),
+            metrics: metrics,
+            hidClient: hidClient
+        )
     }
 
     func attemptPinch(on simulator: BootedSimulatorRecord, simDevice: AnyObject, center: CGPoint, scale: Double, duration: TimeInterval) throws {
@@ -137,7 +141,11 @@ final class IndigoHIDBackend: @unchecked Sendable {
         let metrics = resolveScreenMetrics(for: simDevice, fallback: simulator)
         logger.info("attempting pinch backend=indigo-two-finger-touch simulator=\(simulator.udid)")
         logger.info("touch_lifecycle=two-finger-down,interpolated-down+delay,final-repeat-down,up center=(\(center.x), \(center.y)) scale=\(scale) duration=\(duration)")
-        try execute(GestureSynthesizer.pinch(center: center, scale: scale, duration: duration), metrics: metrics, hidClient: hidClient)
+        try execute(
+            GestureSynthesizer.pinch(center: center, scale: scale, duration: duration),
+            metrics: metrics,
+            hidClient: hidClient
+        )
     }
 
     func makeLiveTouchSession(on simulator: BootedSimulatorRecord, simDevice: AnyObject) throws -> LiveTouchSession {

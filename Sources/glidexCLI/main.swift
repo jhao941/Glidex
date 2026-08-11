@@ -1,4 +1,5 @@
 import Foundation
+import GlidexCLIKit
 import GlidexCore
 
 let logger = Logger()

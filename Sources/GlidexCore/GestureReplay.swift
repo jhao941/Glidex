@@ -18,6 +18,11 @@ public struct GestureReplayPlan: Equatable, Sendable {
         targetScreen: SimulatorPointSize,
         gestureIDProvider: () -> UUID = UUID.init
     ) throws {
+        guard recording.events.count <= GestureReplayLimits.maximumEventCount else {
+            throw GestureReplayError.recordingEventLimitExceeded(
+                maximum: GestureReplayLimits.maximumEventCount
+            )
+        }
         guard targetScreen.width.isFinite, targetScreen.height.isFinite,
               targetScreen.width > 0, targetScreen.height > 0 else {
             throw GestureReplayError.invalidTargetScreen
@@ -29,6 +34,12 @@ public struct GestureReplayPlan: Equatable, Sendable {
         var previousTime: TimeInterval = 0
 
         for (index, recordedEvent) in recording.events.enumerated() {
+            guard Self.supportedContactCount(
+                recordedEvent.contacts.count,
+                intent: recordedEvent.intent
+            ) else {
+                throw GestureReplayError.invalidEvent(index)
+            }
             guard recordedEvent.time.isFinite,
                   recordedEvent.time >= previousTime,
                   recordedEvent.anchorX.isReplayNormalized,
@@ -42,11 +53,7 @@ public struct GestureReplayPlan: Equatable, Sendable {
             let replayGestureID: UUID
             switch recordedEvent.phase {
             case .begin:
-                guard activeSnapshots[recordedEvent.gestureID] == nil,
-                      Self.supportedContactCount(
-                          recordedEvent.contacts.count,
-                          intent: recordedEvent.intent
-                      ) else {
+                guard activeSnapshots[recordedEvent.gestureID] == nil else {
                     throw GestureReplayError.invalidEvent(index)
                 }
                 replayGestureID = gestureIDProvider()
@@ -56,10 +63,6 @@ public struct GestureReplayPlan: Equatable, Sendable {
                       let active = activeSnapshots[recordedEvent.gestureID],
                       active.source == recordedEvent.source,
                       active.intent == recordedEvent.intent,
-                      Self.supportedContactCount(
-                          recordedEvent.contacts.count,
-                          intent: recordedEvent.intent
-                      ),
                       recordedEvent.intent == .directTouch
                         || recordedEvent.contacts.count == active.contacts.count else {
                     throw GestureReplayError.invalidEvent(index)
@@ -123,6 +126,17 @@ public enum GestureReplayOutcome: Equatable, Sendable {
     case failed(String)
 }
 
+package struct PreparedGestureReplay: Sendable {
+    fileprivate let plan: GestureReplayPlan
+    fileprivate let playbackRate: Double
+}
+
+enum GestureReplayLimits {
+    // Bounds eager plan mapping and Duration conversion; file decoding still needs a separate size guard.
+    static let maximumEventCount = 100_000
+    static let maximumPlaybackDuration: TimeInterval = 3_600
+}
+
 private extension Double {
     var isReplayNormalized: Bool { isFinite && self >= 0 && self <= 1 }
 }
@@ -130,6 +144,8 @@ private extension Double {
 public enum GestureReplayError: Error, Equatable, Sendable {
     case alreadyReplaying
     case invalidPlaybackRate
+    case recordingEventLimitExceeded(maximum: Int)
+    case playbackDurationLimitExceeded(maximumSeconds: TimeInterval)
     case invalidTargetScreen
     case invalidEvent(Int)
     case unterminatedGestures
@@ -137,6 +153,8 @@ public enum GestureReplayError: Error, Equatable, Sendable {
 
 @MainActor
 public final class GestureReplayEngine {
+    private static let yieldInterval = 256
+
     public enum State: Equatable, Sendable {
         case idle
         case replaying
@@ -169,10 +187,45 @@ public final class GestureReplayEngine {
         completion: Completion? = nil
     ) throws {
         guard generation == nil else { throw GestureReplayError.alreadyReplaying }
+        let prepared = try Self.prepare(
+            recording,
+            targetScreen: targetScreen,
+            playbackRate: playbackRate
+        )
+        start(prepared, completion: completion)
+    }
+
+    package nonisolated static func prepare(
+        _ recording: GestureRecording,
+        targetScreen: SimulatorPointSize,
+        playbackRate: Double
+    ) throws -> PreparedGestureReplay {
         guard playbackRate.isFinite, playbackRate > 0 else {
             throw GestureReplayError.invalidPlaybackRate
         }
         let plan = try GestureReplayPlan(recording: recording, targetScreen: targetScreen)
+        let effectiveDuration = (plan.steps.last?.time ?? 0) / playbackRate
+        guard effectiveDuration.isFinite,
+              effectiveDuration <= GestureReplayLimits.maximumPlaybackDuration else {
+            throw GestureReplayError.playbackDurationLimitExceeded(
+                maximumSeconds: GestureReplayLimits.maximumPlaybackDuration
+            )
+        }
+        return PreparedGestureReplay(plan: plan, playbackRate: playbackRate)
+    }
+
+    package func play(
+        _ prepared: PreparedGestureReplay,
+        completion: Completion? = nil
+    ) throws {
+        guard generation == nil else { throw GestureReplayError.alreadyReplaying }
+        start(prepared, completion: completion)
+    }
+
+    private func start(
+        _ prepared: PreparedGestureReplay,
+        completion: Completion?
+    ) {
         let generation = UUID()
         self.generation = generation
         self.completion = completion
@@ -180,8 +233,11 @@ public final class GestureReplayEngine {
             guard let self else { return }
             do {
                 var previousTime: TimeInterval = 0
-                for step in plan.steps {
-                    let delay = max(0, step.time - previousTime) / playbackRate
+                for (index, step) in prepared.plan.steps.enumerated() {
+                    if index > 0, index.isMultiple(of: Self.yieldInterval) {
+                        await Task.yield()
+                    }
+                    let delay = max(0, step.time - previousTime) / prepared.playbackRate
                     if delay > 0 {
                         try await sleeper(.seconds(delay))
                     }
