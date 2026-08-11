@@ -1,6 +1,5 @@
 import AppKit
 import CGlidexShim
-import Dispatch
 import Foundation
 
 enum HIDGestureStepExecutor {
@@ -28,7 +27,7 @@ enum HIDGestureStepExecutor {
     }
 }
 
-final class IndigoHIDBackend: @unchecked Sendable {
+final class IndigoHIDBackend {
     private struct DeviceUnitPoint {
         var x: CGFloat
         var y: CGFloat
@@ -43,10 +42,6 @@ final class IndigoHIDBackend: @unchecked Sendable {
         var padding1: UInt32
         var type: UInt64
         var edge: UInt64
-    }
-
-    private struct MainActorObject: @unchecked Sendable {
-        var value: AnyObject
     }
 
     private enum TouchPhase: UInt8 {
@@ -91,6 +86,7 @@ final class IndigoHIDBackend: @unchecked Sendable {
         logger.info("tap touch sequence completed")
     }
 
+    @MainActor
     func attemptDigitizerTap(on simulator: BootedSimulatorRecord, simDevice: AnyObject, point: CGPoint) throws {
         precondition(MemoryLayout<RawTouchEvent>.size == 56)
         precondition(MemoryLayout<RawTouchEvent>.stride == 56)
@@ -184,25 +180,8 @@ final class IndigoHIDBackend: @unchecked Sendable {
         )
     }
 
-    private func makeDigitizerView(simDevice: AnyObject, metrics: ScreenMetrics) throws -> AnyObject {
-        let simDevice = MainActorObject(value: simDevice)
-        return try syncOnMainActor {
-            MainActorObject(value: try makeDigitizerViewOnMainActor(simDevice: simDevice.value, metrics: metrics))
-        }.value
-    }
-
-    private func syncOnMainActor<T: Sendable>(_ body: @MainActor () throws -> T) throws -> T {
-        if Thread.isMainThread {
-            return try MainActor.assumeIsolated(body)
-        }
-
-        return try DispatchQueue.main.sync {
-            try MainActor.assumeIsolated(body)
-        }
-    }
-
     @MainActor
-    private func makeDigitizerViewOnMainActor(simDevice: AnyObject, metrics: ScreenMetrics) throws -> AnyObject {
+    private func makeDigitizerView(simDevice: AnyObject, metrics: ScreenMetrics) throws -> AnyObject {
         try simulatorKit.load()
         let frame = CGRect(origin: .zero, size: metrics.pointSize)
 

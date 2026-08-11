@@ -29,15 +29,15 @@ extension LiveTouchSession: SingleTouchSessionDriver {}
 extension LiveTwoFingerTouchSession: TwoFingerTouchSessionDriver {}
 extension LiveDirectTouchSession: DirectTouchSessionDriver {}
 
-package struct IndigoTouchSessionFactory: Sendable {
-    package let makeSingle: @Sendable () throws -> any SingleTouchSessionDriver
-    package let makeTwoFinger: @Sendable () throws -> any TwoFingerTouchSessionDriver
-    package let makeDirect: @Sendable () throws -> any DirectTouchSessionDriver
+package struct IndigoTouchSessionFactory {
+    package let makeSingle: () throws -> any SingleTouchSessionDriver
+    package let makeTwoFinger: () throws -> any TwoFingerTouchSessionDriver
+    package let makeDirect: () throws -> any DirectTouchSessionDriver
 
     package init(
-        makeSingle: @escaping @Sendable () throws -> any SingleTouchSessionDriver,
-        makeTwoFinger: @escaping @Sendable () throws -> any TwoFingerTouchSessionDriver,
-        makeDirect: @escaping @Sendable () throws -> any DirectTouchSessionDriver
+        makeSingle: @escaping () throws -> any SingleTouchSessionDriver,
+        makeTwoFinger: @escaping () throws -> any TwoFingerTouchSessionDriver,
+        makeDirect: @escaping () throws -> any DirectTouchSessionDriver
     ) {
         self.makeSingle = makeSingle
         self.makeTwoFinger = makeTwoFinger

@@ -133,6 +133,7 @@ struct CLICommandParserTests {
     }
 
     @Test("help does not construct a Simulator injector")
+    @MainActor
     func helpSkipsInjector() async throws {
         var factoryCalls = 0
         let cli = try CLI(
@@ -149,6 +150,7 @@ struct CLICommandParserTests {
     }
 
     @Test("listing recordings does not construct a Simulator injector")
+    @MainActor
     func recordingListSkipsInjector() async throws {
         var factoryCalls = 0
         let directory = FileManager.default.temporaryDirectory

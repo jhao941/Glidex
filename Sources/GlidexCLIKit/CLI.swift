@@ -18,6 +18,7 @@ package struct CLI {
         self.injectorFactory = injectorFactory
     }
 
+    @MainActor
     package func run() async throws {
         switch command {
         case .help:
@@ -52,10 +53,12 @@ package struct CLI {
         }
     }
 
+    @MainActor
     private func makeInjector() throws -> SimulatorInjector {
         try injectorFactory(logger)
     }
 
+    @MainActor
     private func runRecordingsCommand(_ command: RecordingsCommand) async throws {
         switch command {
         case let .list(directory):
@@ -94,6 +97,7 @@ package struct CLI {
         }
     }
 
+    @MainActor
     private func runLiveDrag(
         injector: SimulatorInjector,
         from: CGPoint,

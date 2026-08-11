@@ -88,6 +88,50 @@ struct IndigoTouchSinkErrorFenceTests {
         #expect(recorder.messages == ["reused session"])
     }
 
+    @Test(
+        "overlapping gestures never share an active session and reuse one only after it becomes idle",
+        arguments: TestSessionKind.allCases
+    )
+    @MainActor
+    func overlappingGesturesReuseOnlyIdleSessions(kind: TestSessionKind) throws {
+        let factory = FakeTouchSessionFactory()
+        let sink = IndigoTouchSink(
+            sessionFactory: factory.sessionFactory,
+            logger: Logger()
+        )
+        let firstGestureID = UUID()
+        let secondGestureID = UUID()
+        let thirdGestureID = UUID()
+
+        sink.receive(.begin(snapshot(kind: kind, gestureID: firstGestureID)))
+        let firstSession = try #require(factory.session(kind: kind, at: 0))
+
+        sink.receive(.begin(snapshot(kind: kind, gestureID: secondGestureID)))
+        let secondSession = try #require(factory.session(kind: kind, at: 1))
+
+        #expect(factory.sessionCount(kind: kind) == 2)
+        #expect(firstSession !== secondSession)
+        #expect(firstSession.beginCount == 1)
+        #expect(secondSession.beginCount == 1)
+
+        sink.receive(.end(snapshot(
+            kind: kind,
+            gestureID: firstGestureID,
+            pointOffset: 5
+        )))
+        sink.receive(.begin(snapshot(kind: kind, gestureID: thirdGestureID)))
+
+        #expect(factory.sessionCount(kind: kind) == 2)
+        #expect(factory.session(kind: kind, at: 0) === firstSession)
+        #expect(firstSession.beginCount == 2)
+        #expect(firstSession.endCount == 1)
+        #expect(secondSession.beginCount == 1)
+        #expect(secondSession.endCount == 0)
+
+        sink.receive(.end(snapshot(kind: kind, gestureID: secondGestureID)))
+        sink.receive(.end(snapshot(kind: kind, gestureID: thirdGestureID)))
+    }
+
     @Test("factory failures are delivered only while their attachment generation is current")
     @MainActor
     func factoryFailuresRespectRetirement() {

@@ -2,6 +2,7 @@ import CoreGraphics
 import Dispatch
 import Foundation
 
+/// Gesture state is confined to `queue`; the failure callback is lock-protected.
 public final class LiveTouchSession: @unchecked Sendable {
     private let hidClient: SimulatorHIDClient
     private let metrics: ScreenMetrics
@@ -9,10 +10,14 @@ public final class LiveTouchSession: @unchecked Sendable {
     private let dumpsHIDMessages: Bool
     private let logsTouchEvents: Bool
     private let queue = DispatchQueue(label: "glidex.live-touch-session")
+    private let failureHandler = TouchSessionFailureHandler()
 
     private var isActive = false
     private var currentPoint: CGPoint?
-    public var onError: (@Sendable (String) -> Void)?
+    public var onError: (@Sendable (String) -> Void)? {
+        get { failureHandler.onError }
+        set { failureHandler.onError = newValue }
+    }
 
     init(hidClient: SimulatorHIDClient, metrics: ScreenMetrics, logger: Logger, dumpsHIDMessages: Bool) {
         self.hidClient = hidClient
@@ -96,7 +101,7 @@ public final class LiveTouchSession: @unchecked Sendable {
 
     private func reportFailure(description: String, message: String) {
         logger.error("\(description) failed: \(message)")
-        onError?(message)
+        failureHandler.report(message)
     }
 
     private func clamped(_ point: CGPoint) -> CGPoint {

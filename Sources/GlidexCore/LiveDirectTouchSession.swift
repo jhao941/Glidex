@@ -2,6 +2,7 @@ import CoreGraphics
 import Dispatch
 import Foundation
 
+/// Gesture state is confined to `queue`; the failure callback is lock-protected.
 public final class LiveDirectTouchSession: @unchecked Sendable {
     private let hidClient: SimulatorHIDClient
     private let metrics: ScreenMetrics
@@ -9,9 +10,13 @@ public final class LiveDirectTouchSession: @unchecked Sendable {
     private let dumpsHIDMessages: Bool
     private let logsTouchEvents: Bool
     private let queue = DispatchQueue(label: "glidex.live-direct-touch-session")
+    private let failureHandler = TouchSessionFailureHandler()
 
     private var currentContacts: [TouchContactPoint] = []
-    public var onError: (@Sendable (String) -> Void)?
+    public var onError: (@Sendable (String) -> Void)? {
+        get { failureHandler.onError }
+        set { failureHandler.onError = newValue }
+    }
 
     init(hidClient: SimulatorHIDClient, metrics: ScreenMetrics, logger: Logger, dumpsHIDMessages: Bool) {
         self.hidClient = hidClient
@@ -107,12 +112,12 @@ public final class LiveDirectTouchSession: @unchecked Sendable {
             hidClient.sendAsynchronously(consuming: message) { [weak self] error in
                 guard let error else { return }
                 self?.logger.error("\(description) failed: \(error)")
-                self?.onError?(error)
+                self?.failureHandler.report(error)
             }
         } catch {
             let message = String(describing: error)
             logger.error("\(description) failed: \(message)")
-            onError?(message)
+            failureHandler.report(message)
         }
     }
 

@@ -1,6 +1,7 @@
 import Foundation
 
-public final class SimulatorInjector: @unchecked Sendable {
+/// Coordinates mutable private-framework state and must stay on one owning executor.
+public final class SimulatorInjector {
     public struct PreparedTarget: Sendable {
         fileprivate let simulator: BootedSimulatorRecord
         public let target: SimulatorTarget
@@ -83,6 +84,7 @@ public final class SimulatorInjector: @unchecked Sendable {
         try backend.attemptTap(on: simulator, simDevice: simDevice, point: point)
     }
 
+    @MainActor
     public func digitizerTap(at point: CGPoint) throws {
         try GestureCommandValidation.validatePoint(point, label: "digitizer tap point")
         let simulator = try selectTarget()

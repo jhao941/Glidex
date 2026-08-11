@@ -19,7 +19,7 @@ public enum MultitouchProbeSource: String, Equatable, Sendable {
     case both
 }
 
-public final class MultitouchSupportProbe: @unchecked Sendable {
+public final class MultitouchSupportProbe {
     private static let activeLock = NSLock()
     private nonisolated(unsafe) static var activeProbe: MultitouchSupportProbe?
 
@@ -74,7 +74,7 @@ public final class MultitouchSupportProbe: @unchecked Sendable {
             bindings.stopDevice?(device)
             logger.info("MTDeviceStop device=\(deviceLabel(device))")
         }
-        logger.info("MultitouchSupport probe complete; frames=\(frameCount)")
+        logger.info("MultitouchSupport probe complete; frames=\(frameCountSnapshot())")
     }
 
     private func openDevices(source: MultitouchProbeSource) throws {
@@ -136,6 +136,12 @@ public final class MultitouchSupportProbe: @unchecked Sendable {
                 "angle=\(format(contact.angle)) contactFrame=\(contact.frame) contactTimestamp=\(contact.timestamp)"
             )
         }
+    }
+
+    private func frameCountSnapshot() -> Int {
+        printLock.lock()
+        defer { printLock.unlock() }
+        return frameCount
     }
 
     private func deviceLabel(_ device: MTDeviceRef) -> String {
