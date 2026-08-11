@@ -63,6 +63,9 @@ final class CaptureAutomationController {
     private struct ReplayRequest {
         let id: UUID
         let stored: StoredGestureRecording
+        // Every cycle is scaled to the target the replay was admitted against, so the
+        // request carries it instead of re-reading whatever the host targets later.
+        let target: SimulatorTarget
         let playbackRate: Double
         let loops: Bool
     }
@@ -213,16 +216,18 @@ final class CaptureAutomationController {
     }
 
     func cancelActiveAutomation() {
-        recorder.discard()
-        if case .replaying = state {
+        switch state {
+        case .idle:
+            return
+        case .recording:
+            recorder.discard()
+            replayRequest = nil
+            state = .idle(hasRecording: hasStoredRecording)
+        case .replaying:
             // GestureReplayEngine.stop() completes inline. Do not write state after it,
             // because the completion callback may synchronously start new automation.
             replayDriver.stop()
-            return
         }
-        replayRequest = nil
-        replayDriver.stop()
-        state = .idle(hasRecording: hasStoredRecording)
     }
 
     private func replay(
@@ -242,16 +247,25 @@ final class CaptureAutomationController {
             playbackRate: playbackRate
         )
 
+        // Closing live input can invalidate the context it runs in: cancelling in-flight
+        // touches emits HID events, and a sink failure there drives the host out of its
+        // operational state. The plan above is already scaled to `target`, so re-admit it
+        // against the context the callback left behind.
         host?.captureAutomationWillStartReplay()
+        guard hostStillTargets(target) else {
+            host?.captureAutomationDidEndReplay()
+            throw CaptureAutomationError.simulatorUnavailable
+        }
         let requestID = UUID()
         replayRequest = ReplayRequest(
             id: requestID,
             stored: stored,
+            target: target,
             playbackRate: playbackRate,
             loops: loops
         )
         do {
-            try startReplayCycle(target: target, prepared: prepared)
+            try startReplayCycle(prepared: prepared)
             // Publish only after the driver can synchronously honor a stop requested
             // by the state observer.
             state = .replaying(stored.recording.name)
@@ -263,26 +277,19 @@ final class CaptureAutomationController {
         } catch {
             replayRequest = nil
             host?.captureAutomationDidEndReplay()
-            state = .idle(hasRecording: true)
+            state = .idle(hasRecording: hasStoredRecording)
             throw error
         }
     }
 
-    private func startReplayCycle(
-        target: SimulatorTarget,
-        prepared: PreparedGestureReplay? = nil
-    ) throws {
+    private func startReplayCycle(prepared: PreparedGestureReplay? = nil) throws {
         guard let replayRequest else { return }
-        let cycle: PreparedGestureReplay
-        if let prepared {
-            cycle = prepared
-        } else {
-            cycle = try GestureReplayEngine.prepare(
-                replayRequest.stored.recording,
-                targetScreen: target.pointSize,
-                playbackRate: replayRequest.playbackRate
-            )
-        }
+        // Each cycle is prepared separately so a looping replay gets fresh gesture IDs.
+        let cycle = try prepared ?? GestureReplayEngine.prepare(
+            replayRequest.stored.recording,
+            targetScreen: replayRequest.target.pointSize,
+            playbackRate: replayRequest.playbackRate
+        )
         try replayDriver.play(cycle) { [weak self] outcome in
             self?.finishReplay(outcome, requestID: replayRequest.id)
         }
@@ -296,18 +303,16 @@ final class CaptureAutomationController {
               case .replaying = state else { return }
         if outcome == .completed,
            let replayRequest,
-           replayRequest.loops {
-            let context = currentContext
-            if context.isOperational, let target = context.target {
-                do {
-                    try startReplayCycle(target: target)
-                    logger.info(
-                        "gesture replay loop restarted name=\(replayRequest.stored.recording.name)"
-                    )
-                    return
-                } catch {
-                    logger.error("gesture replay loop failed: \(error)")
-                }
+           replayRequest.loops,
+           hostStillTargets(replayRequest.target) {
+            do {
+                try startReplayCycle()
+                logger.info(
+                    "gesture replay loop restarted name=\(replayRequest.stored.recording.name)"
+                )
+                return
+            } catch {
+                logger.error("gesture replay loop failed: \(error)")
             }
         }
 
@@ -328,6 +333,19 @@ final class CaptureAutomationController {
         host?.captureAutomationContext ?? CaptureAutomationContext(
             isOperational: false,
             target: nil
+        )
+    }
+
+    /// Whether the host can still run a replay that was admitted against `target`.
+    /// Both replay boundaries — starting a replay and restarting a loop cycle — ask this,
+    /// because a device or orientation change has to end the replay rather than let the
+    /// next cycle silently re-scale onto whatever the host targets now.
+    private func hostStillTargets(_ target: SimulatorTarget) -> Bool {
+        let context = currentContext
+        guard context.isOperational, let currentTarget = context.target else { return false }
+        return !CaptureAutomationBoundaryPolicy.requiresCancellation(
+            from: target,
+            to: currentTarget
         )
     }
 

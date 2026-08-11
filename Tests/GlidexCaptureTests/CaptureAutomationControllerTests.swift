@@ -32,10 +32,14 @@ struct CaptureAutomationControllerTests {
 
         try harness.controller.startRecording()
         harness.controller.cancelActiveAutomation()
+        harness.controller.cancelActiveAutomation()
 
         #expect(harness.recorder.state == .idle)
         #expect(harness.controller.state == .idle(hasRecording: false))
         #expect(states == [.recording, .idle(hasRecording: false)])
+        #expect(harness.replayDriver.stopCount == 0)
+        #expect(harness.host.replayStartCount == 0)
+        #expect(harness.host.replayEndCount == 0)
         #expect(throws: CaptureAutomationError.self) {
             try harness.controller.stopRecording()
         }
@@ -62,6 +66,35 @@ struct CaptureAutomationControllerTests {
         #expect(harness.replayDriver.playAttempts == 0)
         #expect(states.isEmpty)
         #expect(harness.controller.state == .idle(hasRecording: false))
+    }
+
+    @Test("replay aborts if its live input boundary invalidates the context")
+    func replayBoundaryRevalidatesContext() throws {
+        let harness = try makeHarness()
+        defer { harness.cleanup() }
+        var states: [CaptureAutomationState] = []
+        harness.controller.onStateChange = { states.append($0) }
+        harness.host.onReplayWillStart = { [weak host = harness.host] in
+            host?.captureAutomationContext = CaptureAutomationContext(
+                isOperational: false,
+                target: nil
+            )
+        }
+
+        #expect(throws: CaptureAutomationError.self) {
+            try harness.controller.replayRecording(
+                harness.portableRecording(),
+                playbackRate: 1,
+                loops: false
+            )
+        }
+
+        #expect(harness.host.replayStartCount == 1)
+        #expect(harness.host.replayEndCount == 1)
+        #expect(harness.replayDriver.playAttempts == 0)
+        #expect(harness.replayDriver.stopCount == 0)
+        #expect(harness.controller.state == .idle(hasRecording: false))
+        #expect(states.isEmpty)
     }
 
     @Test("every replay outcome closes its boundary and state exactly once")
@@ -112,6 +145,7 @@ struct CaptureAutomationControllerTests {
 
         #expect(harness.host.replayStartCount == 1)
         #expect(harness.host.replayEndCount == 1)
+        #expect(harness.replayDriver.stopCount == 1)
         #expect(states == [
             .replaying("Replay"),
             .idle(hasRecording: true),
@@ -120,24 +154,31 @@ struct CaptureAutomationControllerTests {
 
     @Test("a replay start failure rolls back the boundary synchronously")
     func replayStartFailure() throws {
-        let harness = try makeHarness()
-        defer { harness.cleanup() }
-        harness.replayDriver.failsToStart = true
-        var states: [CaptureAutomationState] = []
-        harness.controller.onStateChange = { states.append($0) }
+        // The recording being replayed is portable, so its availability says nothing
+        // about the store. Rolling back to the store's own answer keeps "Replay Last
+        // Recording" disabled over an empty store, and publishes no state at all
+        // because the rollback lands on the state the replay started from.
+        for hasStoredRecording in [false, true] {
+            let harness = try makeHarness(hasStoredRecording: hasStoredRecording)
+            harness.replayDriver.failsToStart = true
+            var states: [CaptureAutomationState] = []
+            harness.controller.onStateChange = { states.append($0) }
 
-        #expect(throws: AutomationDriverError.self) {
-            try harness.controller.replayRecording(
-                harness.portableRecording(),
-                playbackRate: 1,
-                loops: false
-            )
+            #expect(throws: AutomationDriverError.self) {
+                try harness.controller.replayRecording(
+                    harness.portableRecording(),
+                    playbackRate: 1,
+                    loops: false
+                )
+            }
+
+            #expect(harness.host.replayStartCount == 1)
+            #expect(harness.host.replayEndCount == 1)
+            #expect(harness.replayDriver.playAttempts == 1)
+            #expect(harness.controller.state == .idle(hasRecording: hasStoredRecording))
+            #expect(states.isEmpty)
+            harness.cleanup()
         }
-
-        #expect(harness.host.replayStartCount == 1)
-        #expect(harness.host.replayEndCount == 1)
-        #expect(harness.replayDriver.playAttempts == 1)
-        #expect(states == [.idle(hasRecording: true)])
     }
 
     @Test("a replay loop rechecks the latest host context")
@@ -155,6 +196,35 @@ struct CaptureAutomationControllerTests {
         harness.host.captureAutomationContext = CaptureAutomationContext(
             isOperational: true,
             target: makeTarget(size: SimulatorPointSize(width: 0, height: 0))
+        )
+        harness.replayDriver.finish(.completed)
+
+        #expect(harness.replayDriver.playAttempts == 1)
+        #expect(harness.host.replayEndCount == 1)
+        #expect(harness.controller.state == .idle(hasRecording: false))
+        #expect(states == [
+            .replaying("Replay"),
+            .idle(hasRecording: false),
+        ])
+    }
+
+    @Test("a replay loop stops when the host moves to another device")
+    func replayLoopStopsOnDeviceChange() throws {
+        let harness = try makeHarness()
+        defer { harness.cleanup() }
+        var states: [CaptureAutomationState] = []
+        harness.controller.onStateChange = { states.append($0) }
+
+        try harness.controller.replayRecording(
+            harness.portableRecording(),
+            playbackRate: 1,
+            loops: true
+        )
+        // Operational host, identical geometry: the next cycle would prepare and play
+        // cleanly, so only the target identity can keep the loop off the new device.
+        harness.host.captureAutomationContext = CaptureAutomationContext(
+            isOperational: true,
+            target: makeTarget(udid: "other-target")
         )
         harness.replayDriver.finish(.completed)
 
@@ -186,9 +256,16 @@ struct CaptureAutomationControllerTests {
         #expect(harness.host.replayEndCount == 0)
         #expect(states == [.replaying("Replay")])
 
-        harness.controller.stopReplay()
+        harness.controller.cancelActiveAutomation()
+        harness.controller.cancelActiveAutomation()
         #expect(harness.host.replayEndCount == 1)
+        #expect(harness.replayDriver.stopCount == 1)
+        #expect(harness.replayDriver.playAttempts == 2)
         #expect(harness.controller.state == .idle(hasRecording: false))
+        #expect(states == [
+            .replaying("Replay"),
+            .idle(hasRecording: false),
+        ])
     }
 
     @Test("a replaying state callback can synchronously cancel the started driver")
@@ -297,11 +374,12 @@ struct CaptureAutomationControllerTests {
     }
 
     private func makeTarget(
+        udid: String = "test-target",
         size: SimulatorPointSize = SimulatorPointSize(width: 100, height: 200)
     ) -> SimulatorTarget {
         SimulatorTarget(
             name: "iPhone",
-            udid: "test-target",
+            udid: udid,
             runtime: "iOS 27.0",
             deviceType: "iPhone",
             pointSize: size
@@ -337,6 +415,7 @@ private struct AutomationHarness {
 @MainActor
 private final class AutomationHost: CaptureAutomationHost {
     var captureAutomationContext: CaptureAutomationContext
+    var onReplayWillStart: (() -> Void)?
     private(set) var replayStartCount = 0
     private(set) var replayEndCount = 0
 
@@ -346,6 +425,7 @@ private final class AutomationHost: CaptureAutomationHost {
 
     func captureAutomationWillStartReplay() {
         replayStartCount += 1
+        onReplayWillStart?()
     }
 
     func captureAutomationDidEndReplay() {
@@ -361,6 +441,7 @@ private enum AutomationDriverError: Error {
 private final class AutomationReplayDriver: CaptureReplayDriving {
     private(set) var state: GestureReplayEngine.State = .idle
     private(set) var playAttempts = 0
+    private(set) var stopCount = 0
     var failsToStart = false
     private var completion: GestureReplayEngine.Completion?
 
@@ -380,6 +461,7 @@ private final class AutomationReplayDriver: CaptureReplayDriving {
     }
 
     func stop() {
+        stopCount += 1
         finish(.stopped)
     }
 

@@ -34,6 +34,7 @@ final class CaptureSession: CaptureAutomationHost, OptionAnchorHost {
     private var lastEnabled: Bool
     private var lastCalibrationMode: Bool
     private var isAttaching = false
+    private var isInvalidatingAutomationContext = false
     private var automationStateChangeHandler: ((CaptureAutomationState) -> Void)?
     private(set) var availableSimulators: [BootedSimulatorRecord] = []
     var automationState: CaptureAutomationState { automation.state }
@@ -321,6 +322,7 @@ final class CaptureSession: CaptureAutomationHost, OptionAnchorHost {
         } else if becameEnabled {
             attemptAttach(promptForAccessibility: true)
         } else if enteredCalibration {
+            automation.cancelActiveAutomation()
             coordinator.cancelAll(reason: "calibration started")
             retireRawTouchSequence(.calibrationStarted)
             windowTracker.stop()
@@ -663,6 +665,22 @@ final class CaptureSession: CaptureAutomationHost, OptionAnchorHost {
             return
         }
 
+        let automationTargetChanged = CaptureAutomationBoundaryPolicy.requiresCancellation(
+            from: selectedTarget,
+            to: orientedTarget
+        )
+        let wasInvalidatingAutomationContext = isInvalidatingAutomationContext
+        if automationTargetChanged {
+            isInvalidatingAutomationContext = true
+        }
+        defer {
+            isInvalidatingAutomationContext = wasInvalidatingAutomationContext
+            optionAnchor.refresh()
+        }
+
+        if automationTargetChanged, !automationState.isIdle {
+            automation.cancelActiveAutomation()
+        }
         if let inputBoundary {
             coordinator.cancelAll(reason: reason)
             retireRawTouchSequence(inputBoundary)
@@ -682,7 +700,6 @@ final class CaptureSession: CaptureAutomationHost, OptionAnchorHost {
         if activate {
             state.transition(to: .active, target: orientedTarget)
         }
-        optionAnchor.refresh()
     }
 
     private func finishCalibration(frame: CGRect) {
@@ -738,6 +755,10 @@ final class CaptureSession: CaptureAutomationHost, OptionAnchorHost {
     }
 
     private func stopActiveInput(reason: String) {
+        let wasInvalidatingAutomationContext = isInvalidatingAutomationContext
+        isInvalidatingAutomationContext = true
+        defer { isInvalidatingAutomationContext = wasInvalidatingAutomationContext }
+
         automation.cancelActiveAutomation()
         coordinator.prepareForDeviceChange()
         optionAnchor.deactivate()
@@ -788,9 +809,10 @@ final class CaptureSession: CaptureAutomationHost, OptionAnchorHost {
     }
 
     private var canOperateAutomation: Bool {
-        state.snapshot.preferences.isEnabled &&
+            state.snapshot.preferences.isEnabled &&
             state.snapshot.status == .active &&
-            !state.snapshot.isCalibrationMode
+            !state.snapshot.isCalibrationMode &&
+            !isInvalidatingAutomationContext
     }
 
     private func handleRawTouchFrame(_ frame: RawTouchFrame) {
