@@ -23,9 +23,9 @@ struct StatusItemPresentationTests {
         #expect(Set(symbols).count == statuses.count)
     }
 
-    @Test("Option feedback distinguishes ready outside and active")
+    @Test("Option feedback projects inactive outside and active states")
     func optionFeedback() {
-        let ready = StatusItemPresentation(snapshot: GlidexAppSnapshot(status: .active))
+        let inactive = StatusItemPresentation(snapshot: GlidexAppSnapshot(status: .active))
         let outside = StatusItemPresentation(snapshot: GlidexAppSnapshot(
             status: .active,
             optionAnchorAvailability: .outsideSimulator
@@ -35,21 +35,32 @@ struct StatusItemPresentationTests {
             optionAnchorAvailability: .available(SimulatorPoint(x: 20, y: 30))
         ))
 
-        #expect(ready.optionAnchorText == "Available - hold Option")
-        #expect(!ready.showsOptionAnchorStatus)
-        #expect(outside.optionAnchorText == "Pointer outside Simulator")
-        #expect(outside.showsOptionAnchorStatus)
-        #expect(active.optionAnchorText == "Active at pointer")
-        #expect(active.showsOptionAnchorStatus)
+        #expect(inactive.optionAnchorStatus == nil)
+        #expect(outside.optionAnchorStatus == .pointerOutsideSimulator)
+        #expect(active.optionAnchorStatus == .activeAtPointer)
     }
 
-    @Test("Direct Touch is presented as a stable input mode")
-    func directTouchPresentation() {
+    @Test("Option feedback is unavailable while the app is not active")
+    func unavailableOptionFeedback() {
         let presentation = StatusItemPresentation(snapshot: GlidexAppSnapshot(
-            preferences: GlidexPreferenceValues(inputMode: .directTouch)
+            status: .paused,
+            optionAnchorAvailability: .available(SimulatorPoint(x: 20, y: 30))
         ))
 
-        #expect(presentation.modeText == "Direct Touch")
-        #expect(!presentation.showsOptionAnchorStatus)
+        #expect(presentation.optionAnchorStatus == .unavailable)
+    }
+
+    @Test("Option feedback is hidden outside Navigate mode")
+    func nonNavigateModesHideOptionFeedback() {
+        let modes: [CaptureInputMode] = [.directTouch, .point, .edge]
+
+        for mode in modes {
+            let presentation = StatusItemPresentation(snapshot: GlidexAppSnapshot(
+                preferences: GlidexPreferenceValues(inputMode: mode),
+                status: .active,
+                optionAnchorAvailability: .outsideSimulator
+            ))
+            #expect(presentation.optionAnchorStatus == nil)
+        }
     }
 }

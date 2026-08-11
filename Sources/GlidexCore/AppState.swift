@@ -240,15 +240,19 @@ public struct GlidexAppSnapshot: Equatable, Sendable {
 public final class GlidexAppState {
     public typealias Observer = (GlidexAppSnapshot) -> Void
 
-    public private(set) var snapshot: GlidexAppSnapshot {
-        didSet {
-            for observer in observers.values {
-                observer(snapshot)
-            }
-        }
+    // State changes are immediate, but observer delivery is drained FIFO so a callback
+    // can commit another change without recursively notifying or reordering snapshots.
+    private struct PendingPublication {
+        let snapshot: GlidexAppSnapshot
+        let observerIDs: [UUID]
     }
 
+    public private(set) var snapshot: GlidexAppSnapshot
+
     private var observers: [UUID: Observer] = [:]
+    private var observerOrder: [UUID] = []
+    private var pendingPublications: [PendingPublication] = []
+    private var isDeliveringPublications = false
     private var previousNonDirectInputMode: CaptureInputMode
 
     public init(snapshot: GlidexAppSnapshot = GlidexAppSnapshot()) {
@@ -262,12 +266,14 @@ public final class GlidexAppState {
     public func observe(_ observer: @escaping Observer) -> UUID {
         let id = UUID()
         observers[id] = observer
-        observer(snapshot)
+        observerOrder.append(id)
+        deliverInitialSnapshot(to: observer)
         return id
     }
 
     public func removeObserver(_ id: UUID) {
         observers[id] = nil
+        observerOrder.removeAll { $0 == id }
     }
 
     public func setEnabled(_ enabled: Bool) {
@@ -397,5 +403,39 @@ public final class GlidexAppState {
     private func commit(_ next: GlidexAppSnapshot) {
         guard next != snapshot else { return }
         snapshot = next
+        pendingPublications.append(PendingPublication(
+            snapshot: next,
+            observerIDs: observerOrder
+        ))
+        drainPublications()
+    }
+
+    private func deliverInitialSnapshot(to observer: Observer) {
+        guard !isDeliveringPublications else {
+            observer(snapshot)
+            return
+        }
+
+        isDeliveringPublications = true
+        observer(snapshot)
+        isDeliveringPublications = false
+        drainPublications()
+    }
+
+    private func drainPublications() {
+        guard !isDeliveringPublications else { return }
+        isDeliveringPublications = true
+
+        var publicationIndex = 0
+        while publicationIndex < pendingPublications.count {
+            let publication = pendingPublications[publicationIndex]
+            publicationIndex += 1
+            for id in publication.observerIDs {
+                observers[id]?(publication.snapshot)
+            }
+        }
+
+        pendingPublications.removeAll(keepingCapacity: true)
+        isDeliveringPublications = false
     }
 }

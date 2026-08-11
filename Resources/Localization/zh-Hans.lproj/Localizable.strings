@@ -1,4 +1,5 @@
 "Status: %@" = "状态：%@";
+"Glidex: %@" = "Glidex：%@";
 "Device: %@" = "设备：%@";
 "Mode: %@" = "模式：%@";
 "Option Anchor: %@" = "Option 锚点：%@";
@@ -44,6 +45,8 @@
 "Waiting — %@" = "等待中 — %@";
 "Connecting" = "正在连接";
 "Active" = "已连接";
+"Unavailable" = "不可用";
+"Active at pointer" = "已在指针位置激活";
 "Paused" = "已暂停";
 "Error — %@" = "错误 — %@";
 "Glidex Diagnostics" = "Glidex 诊断";
@@ -88,6 +91,7 @@
 "No saved gesture recording is available." = "没有可用的已保存手势录制。";
 "Recording %@" = "录制 %@";
 "Ready" = "就绪";
+"Looking for Simulator" = "正在查找 Simulator";
 "Pointer outside Simulator" = "指针位于 Simulator 外";
 "Reattaching to Simulator" = "正在重新连接 Simulator";
 "Looking for Simulator window" = "正在查找 Simulator 窗口";

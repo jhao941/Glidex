@@ -29,6 +29,7 @@ final class StatusItemController: NSObject {
     private var stateObserver: UUID?
     private var automationState: CaptureAutomationState = .idle(hasRecording: false)
     private var availableSimulators: [BootedSimulatorRecord] = []
+    private var lastRenderProjection: StatusItemRenderProjection?
 
     init(state: GlidexAppState) {
         self.state = state
@@ -60,22 +61,36 @@ final class StatusItemController: NSObject {
     }
 
     private func render(_ snapshot: GlidexAppSnapshot) {
-        let presentation = StatusItemPresentation(snapshot: snapshot)
+        let projection = StatusItemRenderProjection(
+            snapshot: snapshot,
+            automationState: automationState,
+            availableSimulators: availableSimulators
+        )
+        guard projection != lastRenderProjection else { return }
+        lastRenderProjection = projection
+
+        let presentation = projection.presentation
+        let statusText = StatusItemText.status(snapshot.status)
         let image = NSImage(
             systemSymbolName: presentation.symbolName,
-            accessibilityDescription: "Glidex \(snapshot.status.title)"
+            accessibilityDescription: nil
         )
         image?.isTemplate = presentation.usesTemplateImage
         statusItem.button?.image = image
         statusItem.button?.contentTintColor = nil
-        statusItem.button?.toolTip = "Glidex: \(snapshot.status.title)"
+        statusItem.button?.toolTip = StatusItemText.statusDescription(snapshot.status)
+        statusItem.button?.setAccessibilityLabel("Glidex")
+        statusItem.button?.setAccessibilityValue(statusText)
 
         let menu = NSMenu()
-        menu.addItem(labelItem(L10n.text("Status: %@", statusText(snapshot.status))))
+        menu.addItem(labelItem(L10n.text("Status: %@", statusText)))
         menu.addItem(labelItem(L10n.text("Device: %@", snapshot.target?.name ?? L10n.text("None"))))
-        menu.addItem(labelItem(L10n.text("Mode: %@", modeTitle(snapshot.preferences.inputMode))))
-        if presentation.showsOptionAnchorStatus {
-            menu.addItem(labelItem(L10n.text("Option Anchor: %@", L10n.text(presentation.optionAnchorText))))
+        menu.addItem(labelItem(L10n.text("Mode: %@", StatusItemText.mode(snapshot.preferences.inputMode))))
+        if let optionAnchorStatus = presentation.optionAnchorStatus {
+            menu.addItem(labelItem(L10n.text(
+                "Option Anchor: %@",
+                StatusItemText.optionAnchor(optionAnchorStatus)
+            )))
         }
         menu.addItem(.separator())
 
@@ -90,7 +105,9 @@ final class StatusItemController: NSObject {
             selected: snapshot.preferences.inputMode,
             selector: #selector(selectMode(_:)),
             itemTitle: { value in
-                value == .directTouch ? "\(L10n.text("Direct Touch"))  ⌃⌥D" : modeTitle(value)
+                value == .directTouch
+                    ? "\(L10n.text("Direct Touch"))  ⌃⌥D"
+                    : StatusItemText.mode(value)
             }
         ))
         menu.addItem(targetMenu(snapshot))
@@ -114,7 +131,7 @@ final class StatusItemController: NSObject {
             values: BorderVisibility.allCases,
             selected: snapshot.preferences.borderVisibility,
             selector: #selector(selectBorderVisibility(_:)),
-            itemTitle: { L10n.text($0.rawValue.capitalized) }
+            itemTitle: StatusItemText.borderVisibility
         ))
         submenu.addItem(actionItem(
             L10n.text("Show Anchor Indicator"),
@@ -216,43 +233,6 @@ final class StatusItemController: NSObject {
         }
         parent.submenu = submenu
         return parent
-    }
-
-    private func statusText(_ status: GlidexRuntimeStatus) -> String {
-        switch status {
-        case let .waiting(reason): L10n.text("Waiting — %@", L10n.text(reason))
-        case .connecting: L10n.text("Connecting")
-        case .active: L10n.text("Active")
-        case .paused: L10n.text("Paused")
-        case let .error(error): L10n.text("Error — %@", errorText(error))
-        }
-    }
-
-    private func errorText(_ error: GlidexRuntimeError) -> String {
-        switch error {
-        case .accessibilityPermission:
-            L10n.text("Accessibility permission is required")
-        case .simulatorNotRunning:
-            L10n.text("Simulator is not running")
-        case .ambiguousTarget:
-            L10n.text("Multiple Simulator targets could not be matched")
-        case let .multitouchUnavailable(detail):
-            L10n.text("MultitouchSupport unavailable: %@", detail)
-        case let .hidInitialization(detail):
-            L10n.text("HID backend failed: %@", detail)
-        case let .other(detail):
-            detail
-        }
-    }
-
-    private func modeTitle(_ mode: CaptureInputMode) -> String {
-        switch mode {
-        case .disabled: L10n.text("Disabled")
-        case .navigate: L10n.text("Navigate")
-        case .directTouch: L10n.text("Direct Touch")
-        case .point: L10n.text("Point")
-        case .edge: L10n.text("Edge")
-        }
     }
 
     private func labelItem(_ title: String) -> NSMenuItem {
