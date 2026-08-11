@@ -2,44 +2,8 @@ import AppKit
 import ApplicationServices
 import GlidexCore
 
-enum CaptureAutomationState: Equatable {
-    case idle(hasRecording: Bool)
-    case recording
-    case replaying(String)
-
-    var isIdle: Bool {
-        if case .idle = self { true } else { false }
-    }
-
-    var acceptsLiveInput: Bool {
-        if case .replaying = self { false } else { true }
-    }
-}
-
-enum CaptureAutomationError: LocalizedError {
-    case simulatorUnavailable
-    case automationBusy
-    case notRecording
-    case noRecording
-
-    var errorDescription: String? {
-        switch self {
-        case .simulatorUnavailable: L10n.text("Glidex must be active and attached to a Simulator.")
-        case .automationBusy: L10n.text("Stop the current recording or replay first.")
-        case .notRecording: L10n.text("No gesture recording is active.")
-        case .noRecording: L10n.text("No saved gesture recording is available.")
-        }
-    }
-}
-
 @MainActor
-final class CaptureSession {
-    private struct ReplayRequest {
-        let stored: StoredGestureRecording
-        let playbackRate: Double
-        let loops: Bool
-    }
-
+final class CaptureSession: CaptureAutomationHost {
     private static let fallbackSimulatorSize = SimulatorPointSize(width: 402, height: 874)
 
     private let logger: Logger
@@ -50,9 +14,7 @@ final class CaptureSession {
     private let observingSink: TouchObservingSink
     private let coordinator: GestureCoordinator
     private let windowTracker: SimulatorWindowTracker
-    private let recorder: GestureRecorder
-    private let replayEngine: GestureReplayEngine
-    private let recordingStore: GestureRecordingStore
+    private let automation: CaptureAutomationController
     private let calibrationStore: CalibrationProfileStore
 
     private var rawTouchStream: MultitouchSupportRawTouchStream?
@@ -75,12 +37,12 @@ final class CaptureSession {
     private var localModifierMonitor: Any?
     private var globalShortcutMonitor: Any?
     private var localShortcutMonitor: Any?
-    private var replayRequest: ReplayRequest?
     private(set) var availableSimulators: [BootedSimulatorRecord] = []
-    private(set) var automationState: CaptureAutomationState {
-        didSet { onAutomationStateChange?(automationState) }
+    var automationState: CaptureAutomationState { automation.state }
+    var onAutomationStateChange: ((CaptureAutomationState) -> Void)? {
+        get { automation.onStateChange }
+        set { automation.onStateChange = newValue }
     }
-    var onAutomationStateChange: ((CaptureAutomationState) -> Void)?
     var onAvailableSimulatorsChange: (([BootedSimulatorRecord]) -> Void)? {
         didSet { onAvailableSimulatorsChange?(availableSimulators) }
     }
@@ -97,7 +59,6 @@ final class CaptureSession {
         let sink = IndigoTouchSink(injector: injector, logger: logger)
         let recorder = GestureRecorder()
         self.sink = sink
-        self.recorder = recorder
         self.observingSink = TouchObservingSink(downstream: sink) { event in
             recorder.record(event)
             Task { @MainActor in
@@ -112,14 +73,20 @@ final class CaptureSession {
             sink: observingSink,
             logger: logger
         )
-        self.replayEngine = GestureReplayEngine(sink: observingSink)
+        let replayEngine = GestureReplayEngine(sink: observingSink)
         let recordingDirectory = try GestureRecordingStore.defaultDirectoryURL()
-        self.recordingStore = GestureRecordingStore(directoryURL: recordingDirectory)
+        let recordingStore = GestureRecordingStore(directoryURL: recordingDirectory)
+        self.automation = CaptureAutomationController(
+            logger: logger,
+            recorder: recorder,
+            replayDriver: replayEngine,
+            recordingStore: recordingStore
+        )
         self.calibrationStore = CalibrationProfileStore()
         self.windowTracker = SimulatorWindowTracker(logger: logger)
         self.lastEnabled = state.snapshot.preferences.isEnabled
         self.lastCalibrationMode = state.snapshot.isCalibrationMode
-        self.automationState = .idle(hasRecording: (try? recordingStore.latest()) != nil)
+        self.automation.host = self
 
         configureCallbacks()
         stateObserver = state.observe { [weak self] snapshot in
@@ -195,83 +162,42 @@ final class CaptureSession {
     }
 
     func startRecording() throws {
-        guard automationState.isIdle else { throw CaptureAutomationError.automationBusy }
-        guard canOperateAutomation, let target = selectedTarget else {
-            throw CaptureAutomationError.simulatorUnavailable
-        }
-        try recorder.start(
-            name: L10n.text("Recording %@", Self.recordingNameFormatter.string(from: Date())),
-            sourceScreen: target.pointSize
-        )
-        automationState = .recording
-        logger.info("gesture recording started target=\(target.udid) size=\(target.pointSize.width)x\(target.pointSize.height)")
+        try automation.startRecording()
     }
 
     @discardableResult
     func stopRecording() throws -> StoredGestureRecording {
-        guard automationState == .recording,
-              let recording = recorder.stop() else {
-            throw CaptureAutomationError.notRecording
-        }
-        do {
-            let stored = try recordingStore.save(recording)
-            automationState = .idle(hasRecording: true)
-            logger.info("gesture recording saved events=\(recording.events.count) path=\(stored.url.path)")
-            return stored
-        } catch {
-            automationState = .idle(hasRecording: hasStoredRecording)
-            throw error
-        }
+        try automation.stopRecording()
     }
 
     func replayLatestRecording() throws {
-        guard automationState.isIdle else { throw CaptureAutomationError.automationBusy }
-        guard canOperateAutomation, selectedTarget != nil else {
-            throw CaptureAutomationError.simulatorUnavailable
-        }
-        guard let stored = try recordingStore.latest() else {
-            throw CaptureAutomationError.noRecording
-        }
-
-        try replay(stored)
+        try automation.replayLatestRecording()
     }
 
     func replayRecording(at url: URL) throws {
-        guard automationState.isIdle else { throw CaptureAutomationError.automationBusy }
-        guard canOperateAutomation else { throw CaptureAutomationError.simulatorUnavailable }
-        try replay(recordingStore.load(from: url))
+        try automation.replayRecording(at: url)
     }
 
     func recordings() throws -> [StoredGestureRecording] {
-        let catalog = try recordingStore.scan()
-        for issue in catalog.issues {
-            logger.warn("skipping invalid recording path=\(issue.url.path) error=\(issue.reason)")
-        }
-        return catalog.recordings
+        try automation.recordings()
     }
 
     @discardableResult
     func importRecording(from url: URL) throws -> StoredGestureRecording {
-        let stored = try recordingStore.importRecording(from: url)
-        refreshRecordingAvailability()
-        return stored
+        try automation.importRecording(from: url)
     }
 
     @discardableResult
     func renameRecording(_ stored: StoredGestureRecording, to name: String) throws -> StoredGestureRecording {
-        let renamed = try recordingStore.rename(stored, to: name)
-        refreshRecordingAvailability()
-        return renamed
+        try automation.renameRecording(stored, to: name)
     }
 
     func deleteRecording(_ stored: StoredGestureRecording) throws {
-        guard automationState.isIdle else { throw CaptureAutomationError.automationBusy }
-        try recordingStore.delete(stored)
-        refreshRecordingAvailability()
+        try automation.deleteRecording(stored)
     }
 
     func exportRecording(_ stored: StoredGestureRecording, to url: URL) throws {
-        try recordingStore.export(stored, to: url)
+        try automation.exportRecording(stored, to: url)
     }
 
     func replayRecording(
@@ -279,76 +205,19 @@ final class CaptureSession {
         playbackRate: Double,
         loops: Bool
     ) throws {
-        guard automationState.isIdle else { throw CaptureAutomationError.automationBusy }
-        guard canOperateAutomation else { throw CaptureAutomationError.simulatorUnavailable }
-        try replay(stored, playbackRate: playbackRate, loops: loops)
-    }
-
-    func prepareRecordingsDirectory() throws -> URL {
-        try recordingStore.prepareDirectory()
-        return recordingStore.directoryURL
-    }
-
-    private func replay(
-        _ stored: StoredGestureRecording,
-        playbackRate: Double = 1,
-        loops: Bool = false
-    ) throws {
-        guard let target = selectedTarget else {
-            throw CaptureAutomationError.simulatorUnavailable
-        }
-        guard replayEngine.state == .idle else {
-            throw GestureReplayError.alreadyReplaying
-        }
-        let prepared = try GestureReplayEngine.prepare(
-            stored.recording,
-            targetScreen: target.pointSize,
-            playbackRate: playbackRate
-        )
-
-        coordinator.cancelAll(reason: "gesture replay started")
-        retireRawTouchSequence(.replayStarted)
-        state.setOptionAnchorAvailability(.inactive)
-        state.clearIndicators()
-        automationState = .replaying(stored.recording.name)
-        replayRequest = ReplayRequest(
-            stored: stored,
+        try automation.replayRecording(
+            stored,
             playbackRate: playbackRate,
             loops: loops
         )
-        do {
-            try startReplayCycle(target: target, prepared: prepared)
-            logger.info("gesture replay started name=\(stored.recording.name) events=\(stored.recording.events.count)")
-        } catch {
-            replayRequest = nil
-            retireRawTouchSequence(.replayEnded)
-            automationState = .idle(hasRecording: true)
-            throw error
-        }
     }
 
-    private func startReplayCycle(
-        target: SimulatorTarget,
-        prepared: PreparedGestureReplay? = nil
-    ) throws {
-        guard let replayRequest else { return }
-        let cycle: PreparedGestureReplay
-        if let prepared {
-            cycle = prepared
-        } else {
-            cycle = try GestureReplayEngine.prepare(
-                replayRequest.stored.recording,
-                targetScreen: target.pointSize,
-                playbackRate: replayRequest.playbackRate
-            )
-        }
-        try replayEngine.play(cycle) { [weak self] outcome in
-            self?.finishReplay(outcome)
-        }
+    func prepareRecordingsDirectory() throws -> URL {
+        try automation.prepareRecordingsDirectory()
     }
 
     func stopReplay() {
-        replayEngine.stop()
+        automation.stopReplay()
     }
 
     func diagnostics() -> CaptureDiagnostics {
@@ -865,10 +734,7 @@ final class CaptureSession {
     }
 
     private func stopActiveInput(reason: String) {
-        replayRequest = nil
-        replayEngine.stop()
-        recorder.discard()
-        automationState = .idle(hasRecording: hasStoredRecording)
+        automation.cancelActiveAutomation()
         coordinator.prepareForDeviceChange()
         state.setOptionAnchorAvailability(.inactive)
         state.clearIndicators()
@@ -899,48 +765,28 @@ final class CaptureSession {
             canOperateAutomation
     }
 
+    var captureAutomationContext: CaptureAutomationContext {
+        CaptureAutomationContext(
+            isOperational: canOperateAutomation,
+            target: selectedTarget
+        )
+    }
+
+    func captureAutomationWillStartReplay() {
+        coordinator.cancelAll(reason: "gesture replay started")
+        retireRawTouchSequence(.replayStarted)
+        state.setOptionAnchorAvailability(.inactive)
+        state.clearIndicators()
+    }
+
+    func captureAutomationDidEndReplay() {
+        retireRawTouchSequence(.replayEnded)
+    }
+
     private var canOperateAutomation: Bool {
         state.snapshot.preferences.isEnabled &&
             state.snapshot.status == .active &&
             !state.snapshot.isCalibrationMode
-    }
-
-    private var hasStoredRecording: Bool {
-        (try? recordingStore.latest()) != nil
-    }
-
-    private func finishReplay(_ outcome: GestureReplayOutcome) {
-        guard case .replaying = automationState else { return }
-        if outcome == .completed,
-           let replayRequest,
-           replayRequest.loops,
-           canOperateAutomation,
-           let target = selectedTarget {
-            do {
-                try startReplayCycle(target: target)
-                logger.info("gesture replay loop restarted name=\(replayRequest.stored.recording.name)")
-                return
-            } catch {
-                logger.error("gesture replay loop failed: \(error)")
-            }
-        }
-        replayRequest = nil
-        retireRawTouchSequence(.replayEnded)
-        automationState = .idle(hasRecording: hasStoredRecording)
-        switch outcome {
-        case .completed:
-            logger.info("gesture replay completed")
-        case .stopped:
-            logger.info("gesture replay stopped")
-        case let .failed(message):
-            logger.error("gesture replay failed: \(message)")
-        }
-    }
-
-    private func refreshRecordingAvailability() {
-        if automationState.isIdle {
-            automationState = .idle(hasRecording: hasStoredRecording)
-        }
     }
 
     private var isOptionPressed: Bool {
@@ -1091,13 +937,6 @@ final class CaptureSession {
         return event.charactersIgnoringModifiers?.lowercased() == "d" &&
             modifiers == [.control, .option]
     }
-
-    private static let recordingNameFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "yyyy-MM-dd HH:mm:ss"
-        return formatter
-    }()
 }
 
 private extension CGRect {
