@@ -213,13 +213,15 @@ final class CaptureAutomationController {
         return recordingStore.directoryURL
     }
 
-    func stopReplay() {
-        replayDriver.stop()
-    }
-
+    /// Ends whatever automation is running: a recording is discarded, a replay is stopped.
+    /// This is the only way to end automation — a stop that skipped the state check could
+    /// cancel a recording's replay driver or vice versa.
     func cancelActiveAutomation() {
         switch state {
         case .idle:
+            // Idle implies the recorder is idle too: `startRecording` publishes `.recording`
+            // only after `recorder.start()` succeeds, and every exit from it stops or
+            // discards the recorder before publishing idle.
             return
         case .recording:
             recorder.discard()

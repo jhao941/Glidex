@@ -223,7 +223,7 @@ final class CaptureSession: CaptureAutomationHost, OptionAnchorHost {
     }
 
     func stopReplay() {
-        automation.stopReplay()
+        automation.cancelActiveAutomation()
     }
 
     func diagnostics() -> CaptureDiagnostics {
@@ -672,36 +672,31 @@ final class CaptureSession: CaptureAutomationHost, OptionAnchorHost {
             from: selectedTarget,
             to: orientedTarget
         )
-        let wasInvalidatingAutomationContext = isInvalidatingAutomationContext
-        if automationTargetChanged {
-            isInvalidatingAutomationContext = true
-        }
-        defer {
-            isInvalidatingAutomationContext = wasInvalidatingAutomationContext
-            optionAnchor.refresh()
-        }
-
-        if automationTargetChanged, !automationState.isIdle {
-            automation.cancelActiveAutomation()
-        }
-        if let inputBoundary {
-            coordinator.cancelAll(reason: reason)
-            retireRawTouchSequence(inputBoundary)
-        }
-        selectedTarget = orientedTarget
-        lastTrackedFrame = tracked.frame
-        lastHostTarget = tracked
-        lastSimulatorPID = tracked.ownerPID
-        overlay.show(
-            frame: geometry.desktopFrame,
-            hostWindowNumber: PointerInputEligibility.hostWindowNumber(for: tracked),
-            hostOwnerPID: tracked.ownerPID
-        )
-        coordinator.updateMapper(geometry.mapper)
-        state.setActiveTouches([])
-        optionAnchor.refreshAnchorIndicator()
-        if activate {
-            state.transition(to: .active, target: orientedTarget)
+        // The anchor is refreshed last so it observes the restored flag and the new mapper.
+        defer { optionAnchor.refresh() }
+        withAutomationContextInvalidated(automationTargetChanged) {
+            if automationTargetChanged, !automationState.isIdle {
+                automation.cancelActiveAutomation()
+            }
+            if let inputBoundary {
+                coordinator.cancelAll(reason: reason)
+                retireRawTouchSequence(inputBoundary)
+            }
+            selectedTarget = orientedTarget
+            lastTrackedFrame = tracked.frame
+            lastHostTarget = tracked
+            lastSimulatorPID = tracked.ownerPID
+            overlay.show(
+                frame: geometry.desktopFrame,
+                hostWindowNumber: PointerInputEligibility.hostWindowNumber(for: tracked),
+                hostOwnerPID: tracked.ownerPID
+            )
+            coordinator.updateMapper(geometry.mapper)
+            state.setActiveTouches([])
+            optionAnchor.refreshAnchorIndicator()
+            if activate {
+                state.transition(to: .active, target: orientedTarget)
+            }
         }
     }
 
@@ -758,23 +753,39 @@ final class CaptureSession: CaptureAutomationHost, OptionAnchorHost {
     }
 
     private func stopActiveInput(reason: String) {
-        let wasInvalidatingAutomationContext = isInvalidatingAutomationContext
-        isInvalidatingAutomationContext = true
-        defer { isInvalidatingAutomationContext = wasInvalidatingAutomationContext }
+        withAutomationContextInvalidated {
+            automation.cancelActiveAutomation()
+            coordinator.prepareForDeviceChange()
+            optionAnchor.deactivate()
+            state.setActiveTouches([])
+            rawTouchStream?.stop()
+            rawTouchStream = nil
+            let ingressFence = rawTouchIngress.endStream(generation: rawStreamGeneration)
+            rawStreamGeneration += 1
+            rawTouchAdmission.retire(
+                .streamStopped,
+                activeContactCount: ingressFence.activeContactCount
+            )
+            windowTracker.stop()
+        }
+    }
 
-        automation.cancelActiveAutomation()
-        coordinator.prepareForDeviceChange()
-        optionAnchor.deactivate()
-        state.setActiveTouches([])
-        rawTouchStream?.stop()
-        rawTouchStream = nil
-        let ingressFence = rawTouchIngress.endStream(generation: rawStreamGeneration)
-        rawStreamGeneration += 1
-        rawTouchAdmission.retire(
-            .streamStopped,
-            activeContactCount: ingressFence.activeContactCount
-        )
-        windowTracker.stop()
+    /// Runs `body` with the automation context reported as non-operational, so anything it
+    /// triggers re-entrantly — a cancelled replay's completion, a HID failure, an observer
+    /// commit — cannot start or continue automation against a target that is being torn
+    /// down. Nests safely: the flag is restored to what the caller had, not to false.
+    private func withAutomationContextInvalidated(
+        _ invalidated: Bool = true,
+        _ body: () -> Void
+    ) {
+        guard invalidated else {
+            body()
+            return
+        }
+        let previous = isInvalidatingAutomationContext
+        isInvalidatingAutomationContext = true
+        defer { isInvalidatingAutomationContext = previous }
+        body()
     }
 
     private func scheduleRetry() {
@@ -812,7 +823,7 @@ final class CaptureSession: CaptureAutomationHost, OptionAnchorHost {
     }
 
     private var canOperateAutomation: Bool {
-            state.snapshot.preferences.isEnabled &&
+        state.snapshot.preferences.isEnabled &&
             state.snapshot.status == .active &&
             !state.snapshot.isCalibrationMode &&
             !isInvalidatingAutomationContext
