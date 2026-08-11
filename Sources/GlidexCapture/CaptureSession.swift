@@ -14,7 +14,10 @@ final class CaptureSession: CaptureAutomationHost, OptionAnchorHost {
     private let observingSink: TouchObservingSink
     private let coordinator: GestureCoordinator
     private let windowTracker: SimulatorWindowTracker
-    private let automation: CaptureAutomationController
+    /// Recording and replay commands go straight to this controller. The session owns its
+    /// lifecycle and supplies its Simulator context, but does not mediate its API.
+    let automation: CaptureAutomationController
+
     private let optionAnchor: OptionAnchorController
     private let calibrationStore: CalibrationProfileStore
 
@@ -37,7 +40,7 @@ final class CaptureSession: CaptureAutomationHost, OptionAnchorHost {
     private var isInvalidatingAutomationContext = false
     private var automationStateChangeHandler: ((CaptureAutomationState) -> Void)?
     private(set) var availableSimulators: [BootedSimulatorRecord] = []
-    var automationState: CaptureAutomationState { automation.state }
+    private var automationState: CaptureAutomationState { automation.state }
     var onAutomationStateChange: ((CaptureAutomationState) -> Void)? {
         get { automationStateChangeHandler }
         set { automationStateChangeHandler = newValue }
@@ -165,65 +168,6 @@ final class CaptureSession: CaptureAutomationHost, OptionAnchorHost {
         } catch {
             logger.error("manual Simulator target switch failed: \(error)")
         }
-    }
-
-    func startRecording() throws {
-        try automation.startRecording()
-    }
-
-    @discardableResult
-    func stopRecording() throws -> StoredGestureRecording {
-        try automation.stopRecording()
-    }
-
-    func replayLatestRecording() throws {
-        try automation.replayLatestRecording()
-    }
-
-    func replayRecording(at url: URL) throws {
-        try automation.replayRecording(at: url)
-    }
-
-    func recordings() throws -> [StoredGestureRecording] {
-        try automation.recordings()
-    }
-
-    @discardableResult
-    func importRecording(from url: URL) throws -> StoredGestureRecording {
-        try automation.importRecording(from: url)
-    }
-
-    @discardableResult
-    func renameRecording(_ stored: StoredGestureRecording, to name: String) throws -> StoredGestureRecording {
-        try automation.renameRecording(stored, to: name)
-    }
-
-    func deleteRecording(_ stored: StoredGestureRecording) throws {
-        try automation.deleteRecording(stored)
-    }
-
-    func exportRecording(_ stored: StoredGestureRecording, to url: URL) throws {
-        try automation.exportRecording(stored, to: url)
-    }
-
-    func replayRecording(
-        _ stored: StoredGestureRecording,
-        playbackRate: Double,
-        loops: Bool
-    ) throws {
-        try automation.replayRecording(
-            stored,
-            playbackRate: playbackRate,
-            loops: loops
-        )
-    }
-
-    func prepareRecordingsDirectory() throws -> URL {
-        try automation.prepareRecordingsDirectory()
-    }
-
-    func stopReplay() {
-        automation.cancelActiveAutomation()
     }
 
     func diagnostics() -> CaptureDiagnostics {

@@ -110,16 +110,16 @@ final class AppController: NSObject, NSApplicationDelegate {
             statusItemController?.setAvailableSimulators(simulators)
         }
         if let captureSession {
-            statusItemController.setAutomationState(captureSession.automationState)
+            statusItemController.setAutomationState(captureSession.automation.state)
         }
         statusItemController.onStartRecording = { [weak self] in
-            self?.performAutomationCommand { try self?.captureSession?.startRecording() }
+            self?.performAutomationCommand { try self?.captureSession?.automation.startRecording() }
         }
         statusItemController.onStopRecording = { [weak self] in
-            self?.performAutomationCommand { _ = try self?.captureSession?.stopRecording() }
+            self?.performAutomationCommand { _ = try self?.captureSession?.automation.stopRecording() }
         }
         statusItemController.onReplayLatestRecording = { [weak self] in
-            self?.performAutomationCommand { try self?.captureSession?.replayLatestRecording() }
+            self?.performAutomationCommand { try self?.captureSession?.automation.replayLatestRecording() }
         }
         statusItemController.onChooseRecording = { [weak self] in
             self?.chooseRecordingForReplay()
@@ -128,7 +128,7 @@ final class AppController: NSObject, NSApplicationDelegate {
             self?.recordingLibraryWindowController.show()
         }
         statusItemController.onStopReplay = { [weak self] in
-            self?.captureSession?.stopReplay()
+            self?.captureSession?.automation.cancelActiveAutomation()
         }
         statusItemController.onDiagnostics = { [weak self] in
             guard let self else { return }
@@ -150,26 +150,26 @@ final class AppController: NSObject, NSApplicationDelegate {
             self?.exportDiagnostics()
         }
         recordingLibraryWindowController.onLoad = { [weak self] in
-            try self?.captureSession?.recordings() ?? []
+            try self?.captureSession?.automation.recordings() ?? []
         }
         recordingLibraryWindowController.onReplay = { [weak self] stored, rate, loops in
-            try self?.captureSession?.replayRecording(stored, playbackRate: rate, loops: loops)
+            try self?.captureSession?.automation.replayRecording(stored, playbackRate: rate, loops: loops)
         }
         recordingLibraryWindowController.onRename = { [weak self] stored, name in
             guard let session = self?.captureSession else { return stored }
-            return try session.renameRecording(stored, to: name)
+            return try session.automation.renameRecording(stored, to: name)
         }
         recordingLibraryWindowController.onDelete = { [weak self] stored in
-            try self?.captureSession?.deleteRecording(stored)
+            try self?.captureSession?.automation.deleteRecording(stored)
         }
         recordingLibraryWindowController.onImport = { [weak self] url in
             guard let session = self?.captureSession else {
                 throw CaptureAutomationError.simulatorUnavailable
             }
-            return try session.importRecording(from: url)
+            return try session.automation.importRecording(from: url)
         }
         recordingLibraryWindowController.onExport = { [weak self] stored, url in
-            try self?.captureSession?.exportRecording(stored, to: url)
+            try self?.captureSession?.automation.exportRecording(stored, to: url)
         }
         statusItemController.onAbout = {
             NSApp.activate(ignoringOtherApps: true)
@@ -283,7 +283,7 @@ final class AppController: NSObject, NSApplicationDelegate {
         guard let captureSession else { return }
         let directoryURL: URL
         do {
-            directoryURL = try captureSession.prepareRecordingsDirectory()
+            directoryURL = try captureSession.automation.prepareRecordingsDirectory()
         } catch {
             performAutomationCommand { throw error }
             return
@@ -300,7 +300,7 @@ final class AppController: NSObject, NSApplicationDelegate {
         NSApp.activate(ignoringOtherApps: true)
         guard panel.runModal() == .OK, let url = panel.url else { return }
         performAutomationCommand {
-            try captureSession.replayRecording(at: url)
+            try captureSession.automation.replayRecording(at: url)
         }
     }
 }
