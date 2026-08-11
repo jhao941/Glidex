@@ -343,10 +343,7 @@ final class CaptureAutomationController {
     private func hostStillTargets(_ target: SimulatorTarget) -> Bool {
         let context = currentContext
         guard context.isOperational, let currentTarget = context.target else { return false }
-        return !CaptureAutomationBoundaryPolicy.requiresCancellation(
-            from: target,
-            to: currentTarget
-        )
+        return SimulatorAutomationTarget.canContinue(from: target, to: currentTarget)
     }
 
     private var hasStoredRecording: Bool {

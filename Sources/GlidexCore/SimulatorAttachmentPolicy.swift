@@ -34,7 +34,7 @@ public enum SimulatorAttachmentPolicy {
             guard let pinnedUDID else { return .unavailable }
             eligibleDisplays = displays
             eligibleDevices = devices.filter {
-                $0.udid.caseInsensitiveCompare(pinnedUDID) == .orderedSame
+                $0.udid.matchesSimulatorUDID(pinnedUDID)
             }
         }
 
@@ -45,7 +45,7 @@ public enum SimulatorAttachmentPolicy {
             return .ambiguous
         case let .selected(display, device):
             guard let currentUDID else { return .attach(display, device) }
-            guard currentUDID.caseInsensitiveCompare(device.udid) == .orderedSame else {
+            guard currentUDID.matchesSimulatorUDID(device.udid) else {
                 return .switchDevice(display, device)
             }
             if currentDisplay?.representsSameDisplay(as: display) == true {

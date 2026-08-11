@@ -134,7 +134,7 @@ final class CaptureSession: CaptureAutomationHost, OptionAnchorHost {
             reattach()
             return
         }
-        if currentTarget.udid.caseInsensitiveCompare(udid) == .orderedSame {
+        if currentTarget.udid.matchesSimulatorUDID(udid) {
             state.pinSimulator(udid: udid)
             return
         }
@@ -533,7 +533,7 @@ final class CaptureSession: CaptureAutomationHost, OptionAnchorHost {
             return true
         }
 
-        let isSameDevice = record.udid.caseInsensitiveCompare(currentTarget.udid) == .orderedSame
+        let isSameDevice = record.udid.matchesSimulatorUDID(currentTarget.udid)
         guard isSameDevice || automationState.isIdle else {
             logger.warn("ignoring device switch while gesture automation is active target=\(record.udid)")
             return false
@@ -609,7 +609,7 @@ final class CaptureSession: CaptureAutomationHost, OptionAnchorHost {
                 return
             }
             if let udid = tracked.descriptor.deviceUDID,
-               udid.caseInsensitiveCompare(expectedTarget.udid) != .orderedSame {
+               !udid.matchesSimulatorUDID(expectedTarget.udid) {
                 reattach()
                 return
             }
@@ -665,7 +665,10 @@ final class CaptureSession: CaptureAutomationHost, OptionAnchorHost {
             return
         }
 
-        let automationTargetChanged = CaptureAutomationBoundaryPolicy.requiresCancellation(
+        // The tracker reports a change that already happened, so automation cannot be
+        // spared here the way `selectSimulator` and `switchToDisplay` spare it — those
+        // two decline a switch that has not happened yet.
+        let automationTargetChanged = !SimulatorAutomationTarget.canContinue(
             from: selectedTarget,
             to: orientedTarget
         )

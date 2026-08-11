@@ -171,7 +171,7 @@ final class StatusItemController: NSObject {
                     "\(simulator.name) — \(simulator.runtime) — \(simulator.udid.suffix(4))",
                     action: #selector(selectSimulator(_:)),
                     state: snapshot.preferences.simulatorTargetingMode == .pinned &&
-                        snapshot.preferences.pinnedSimulatorUDID?.caseInsensitiveCompare(simulator.udid) == .orderedSame
+                        snapshot.preferences.pinnedSimulatorUDID?.matchesSimulatorUDID(simulator.udid) == true
                 )
                 item.representedObject = simulator.udid
                 submenu.addItem(item)

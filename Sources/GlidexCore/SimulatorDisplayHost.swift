@@ -53,7 +53,7 @@ public struct SimulatorDisplayDescriptor: Equatable, Sendable {
     public func representsSameDisplay(as other: SimulatorDisplayDescriptor) -> Bool {
         guard hostKind == other.hostKind, ownerPID == other.ownerPID else { return false }
         if let deviceUDID, let otherUDID = other.deviceUDID {
-            return deviceUDID.caseInsensitiveCompare(otherUDID) == .orderedSame
+            return deviceUDID.matchesSimulatorUDID(otherUDID)
         }
         return windowTitle == other.windowTitle
     }
@@ -89,7 +89,7 @@ public enum SimulatorDisplaySelector {
 
         let exact = matchedPairs(displays: displays, devices: devices) { display, device in
             guard let udid = display.deviceUDID else { return false }
-            return udid.caseInsensitiveCompare(device.udid) == .orderedSame
+            return udid.matchesSimulatorUDID(device.udid)
         }
         if exact.count == 1, let pair = exact.first {
             return .selected(pair.0, pair.1)

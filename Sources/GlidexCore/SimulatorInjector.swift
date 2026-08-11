@@ -62,7 +62,7 @@ public final class SimulatorInjector {
 
     public func prepareTarget(udid: String) throws -> PreparedTarget {
         let devices = try listBootedSimulators()
-        guard let simulator = devices.first(where: { $0.udid.caseInsensitiveCompare(udid) == .orderedSame }) else {
+        guard let simulator = devices.first(where: { $0.udid.matchesSimulatorUDID(udid) }) else {
             throw GlidexError.simulatorNotFound("booted simulator not found for UDID \(udid)")
         }
         return PreparedTarget(simulator: simulator, target: try resolvedTarget(for: simulator))
