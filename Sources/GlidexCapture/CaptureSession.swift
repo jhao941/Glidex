@@ -19,18 +19,15 @@ final class CaptureSession: CaptureAutomationHost, OptionAnchorHost, RawTouchStr
     let automation: CaptureAutomationController
 
     private let optionAnchor: OptionAnchorController
-    private let calibrationStore: CalibrationProfileStore
+    private let calibration: OverlayCalibration
 
     private let rawTouch: RawTouchStreamController
     private var retryTimer: Timer?
     private var stateObserver: UUID?
     private var selectedTarget: SimulatorTarget?
     private var nativeTarget: SimulatorTarget?
-    private var lastTrackedFrame: CGRect?
     private var lastHostTarget: SimulatorWindowTracker.Target?
     private var lastSimulatorPID: pid_t?
-    private var frameAdjustment = OverlayFrameAdjustment()
-    private var calibrationProfileKey: CalibrationProfileKey?
     private var lastEnabled: Bool
     private var lastCalibrationMode: Bool
     private var isAttaching = false
@@ -82,7 +79,7 @@ final class CaptureSession: CaptureAutomationHost, OptionAnchorHost, RawTouchStr
             recordingStore: recordingStore
         )
         self.optionAnchor = OptionAnchorController(state: state)
-        self.calibrationStore = CalibrationProfileStore()
+        self.calibration = OverlayCalibration()
         self.windowTracker = SimulatorWindowTracker(logger: logger)
         self.rawTouch = RawTouchStreamController(logger: logger)
         self.lastEnabled = state.snapshot.preferences.isEnabled
@@ -365,7 +362,7 @@ final class CaptureSession: CaptureAutomationHost, OptionAnchorHost, RawTouchStr
 
             nativeTarget = target
             state.resetAnchorLockForAttachment()
-            calibrationProfileKey = nil
+            calibration.invalidateProfile()
             applyTrackedTarget(
                 tracked,
                 nativeTarget: target,
@@ -457,8 +454,7 @@ final class CaptureSession: CaptureAutomationHost, OptionAnchorHost, RawTouchStr
             return false
         }
 
-        let previousAdjustment = frameAdjustment
-        let previousCalibrationKey = calibrationProfileKey
+        let calibrationCheckpoint = calibration.checkpoint()
         do {
             let target: SimulatorTarget
             let preparedTarget: SimulatorInjector.PreparedTarget?
@@ -475,7 +471,7 @@ final class CaptureSession: CaptureAutomationHost, OptionAnchorHost, RawTouchStr
             }
 
             windowTracker.stop()
-            calibrationProfileKey = nil
+            calibration.invalidateProfile()
             applyTrackedTarget(
                 tracked,
                 nativeTarget: target,
@@ -496,8 +492,7 @@ final class CaptureSession: CaptureAutomationHost, OptionAnchorHost, RawTouchStr
             return true
         } catch {
             logger.error("focused Simulator target switch failed: \(error)")
-            frameAdjustment = previousAdjustment
-            calibrationProfileKey = previousCalibrationKey
+            calibration.restore(calibrationCheckpoint)
             startWindowTracking(for: currentTarget, hostTarget: lastHostTarget ?? tracked)
             return false
         }
@@ -558,17 +553,7 @@ final class CaptureSession: CaptureAutomationHost, OptionAnchorHost, RawTouchStr
         inputBoundary: RawTouchAdmissionMachine.Boundary?,
         activate: Bool = true
     ) {
-        let profileKey = CalibrationProfileKey(
-            hostKind: tracked.descriptor.hostKind,
-            deviceUDID: nativeTarget.udid,
-            displayFrame: tracked.frame,
-            nativeSize: nativeTarget.pointSize
-        )
-        if calibrationProfileKey != profileKey {
-            calibrationProfileKey = profileKey
-            frameAdjustment = calibrationStore.adjustment(for: profileKey) ?? OverlayFrameAdjustment()
-        }
-        let adjustedFrame = frameAdjustment.applying(to: tracked.frame)
+        let adjustedFrame = calibration.adjustedFrame(for: tracked, nativeTarget: nativeTarget)
         let geometry = SimulatorDisplayGeometry(
             desktopFrame: adjustedFrame,
             nativeSimulatorSize: nativeTarget.pointSize
@@ -578,7 +563,7 @@ final class CaptureSession: CaptureAutomationHost, OptionAnchorHost, RawTouchStr
         guard selectedTarget != orientedTarget ||
                 !overlay.frame.isNearlyEqual(to: adjustedFrame) ||
                 !isSameDisplay else {
-            lastTrackedFrame = tracked.frame
+            calibration.trackDisplayFrame(tracked.frame)
             lastHostTarget = tracked
             return
         }
@@ -601,7 +586,7 @@ final class CaptureSession: CaptureAutomationHost, OptionAnchorHost, RawTouchStr
                 rawTouch.retire(inputBoundary)
             }
             selectedTarget = orientedTarget
-            lastTrackedFrame = tracked.frame
+            calibration.trackDisplayFrame(tracked.frame)
             lastHostTarget = tracked
             lastSimulatorPID = tracked.ownerPID
             overlay.show(
@@ -619,12 +604,7 @@ final class CaptureSession: CaptureAutomationHost, OptionAnchorHost, RawTouchStr
     }
 
     private func finishCalibration(frame: CGRect) {
-        if let lastTrackedFrame {
-            frameAdjustment = OverlayFrameAdjustment(base: lastTrackedFrame, adjusted: frame)
-            if let calibrationProfileKey {
-                calibrationStore.save(frameAdjustment, for: calibrationProfileKey)
-            }
-        }
+        calibration.commit(adjustedFrame: frame)
         guard let nativeTarget else { return }
         let geometry = SimulatorDisplayGeometry(
             desktopFrame: frame,
@@ -654,10 +634,8 @@ final class CaptureSession: CaptureAutomationHost, OptionAnchorHost, RawTouchStr
         stopActiveInput(reason: reason)
         selectedTarget = nil
         nativeTarget = nil
-        lastTrackedFrame = nil
         lastHostTarget = nil
-        calibrationProfileKey = nil
-        frameAdjustment = OverlayFrameAdjustment()
+        calibration.reset()
         lastSimulatorPID = nil
         overlay.hide()
         state.transition(to: .waiting(reason))
