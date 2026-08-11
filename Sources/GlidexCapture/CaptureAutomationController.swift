@@ -102,7 +102,7 @@ final class CaptureAutomationController {
         self.replayDriver = replayDriver
         self.recordingStore = recordingStore
         self.dateProvider = dateProvider
-        self.state = .idle(hasRecording: (try? recordingStore.latest()) != nil)
+        self.state = .idle(hasRecording: (try? recordingStore.hasRecordings()) == true)
     }
 
     func startRecording() throws {
@@ -359,7 +359,7 @@ final class CaptureAutomationController {
     }
 
     private var hasStoredRecording: Bool {
-        (try? recordingStore.latest()) != nil
+        (try? recordingStore.hasRecordings()) == true
     }
 
     private func refreshRecordingAvailability() {

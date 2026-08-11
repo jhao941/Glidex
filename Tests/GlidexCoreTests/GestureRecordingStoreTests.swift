@@ -25,6 +25,40 @@ struct GestureRecordingStoreTests {
         #expect(try store.latest()?.recording == newer)
     }
 
+    @Test("availability agrees with the full scan without decoding everything")
+    func hasRecordingsMatchesScan() throws {
+        let directory = try temporaryDirectory(named: "has-recordings")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = GestureRecordingStore(directoryURL: directory)
+
+        // Missing directory, then empty, then populated — the three states the menu sees.
+        #expect(try store.hasRecordings() == false)
+        try store.prepareDirectory()
+        #expect(try store.hasRecordings() == false)
+        #expect(try store.latest() == nil)
+
+        _ = try store.save(recording(name: "Swipe", date: Date(timeIntervalSince1970: 100)))
+        #expect(try store.hasRecordings())
+        #expect(try store.latest() != nil)
+    }
+
+    @Test("undecodable files do not count as available recordings")
+    func hasRecordingsIgnoresGarbage() throws {
+        let directory = try temporaryDirectory(named: "has-recordings-garbage")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = GestureRecordingStore(directoryURL: directory)
+        try store.prepareDirectory()
+        try Data("not a recording".utf8).write(
+            to: directory.appendingPathComponent("broken.json")
+        )
+
+        #expect(try store.hasRecordings() == false)
+        #expect(try store.latest() == nil)
+
+        _ = try store.save(recording(name: "Swipe", date: Date(timeIntervalSince1970: 100)))
+        #expect(try store.hasRecordings())
+    }
+
     @Test("equal recording dates use a stable filename tiebreaker")
     func latestTiebreaker() throws {
         let directory = try temporaryDirectory(named: "latest-tiebreaker")

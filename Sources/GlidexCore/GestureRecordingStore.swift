@@ -86,19 +86,19 @@ public final class GestureRecordingStore {
         try scan().recordings
     }
 
+    /// Whether at least one recording in the directory decodes.
+    ///
+    /// Menus ask this every time automation returns to idle, and the answer is a single
+    /// bit, so it stops at the first success instead of decoding the whole directory the
+    /// way `scan` has to.
+    public func hasRecordings() throws -> Bool {
+        try recordingURLs().contains { (try? loadRecording(from: $0)) != nil }
+    }
+
     package func scan() throws -> GestureRecordingCatalog {
-        guard fileManager.fileExists(atPath: directoryURL.path) else {
-            return GestureRecordingCatalog(recordings: [], issues: [])
-        }
-        let urls = try fileManager.contentsOfDirectory(
-            at: directoryURL,
-            includingPropertiesForKeys: nil,
-            options: [.skipsHiddenFiles]
-        )
         var recordings: [StoredGestureRecording] = []
         var issues: [GestureRecordingCatalogIssue] = []
-        for discoveredURL in urls where discoveredURL.pathExtension.lowercased() == "json" {
-            let url = directoryURL.appendingPathComponent(discoveredURL.lastPathComponent)
+        for url in try recordingURLs() {
             do {
                 recordings.append(try loadRecording(from: url))
             } catch {
@@ -120,6 +120,19 @@ public final class GestureRecordingStore {
 
     public func latest() throws -> StoredGestureRecording? {
         try scan().recordings.first
+    }
+
+    /// Direct `.json` children, rebuilt from the directory URL so a name from the
+    /// enumerator cannot point outside the store.
+    private func recordingURLs() throws -> [URL] {
+        guard fileManager.fileExists(atPath: directoryURL.path) else { return [] }
+        return try fileManager.contentsOfDirectory(
+            at: directoryURL,
+            includingPropertiesForKeys: nil,
+            options: [.skipsHiddenFiles]
+        )
+        .filter { $0.pathExtension.lowercased() == "json" }
+        .map { directoryURL.appendingPathComponent($0.lastPathComponent) }
     }
 
     public func load(from url: URL) throws -> StoredGestureRecording {
@@ -193,7 +206,9 @@ public final class GestureRecordingStore {
         let timestamp = filenameTimestamp(for: recording.recordedAt)
         let baseName = "\(timestamp)-\(sanitized(recording.name))"
         var suffix: Int? = nil
-        while true {
+        // Names collide only within one recording's second, so the bound is generous. It
+        // exists so a directory that rejects every candidate fails instead of spinning.
+        for _ in 0..<Self.maximumNameCollisions {
             let filename = suffix.map { "\(baseName)-\($0)" } ?? baseName
             let candidate = directoryURL
                 .appendingPathComponent(filename)
@@ -209,7 +224,10 @@ public final class GestureRecordingStore {
                 suffix = (suffix ?? 1) + 1
             }
         }
+        throw GestureRecordingStoreError.recordingNameUnavailable
     }
+
+    private static let maximumNameCollisions = 1_000
 
     private func withMutationLock<Result>(
         operation: () throws -> Result
@@ -393,6 +411,7 @@ public enum GestureRecordingStoreError: Error, Equatable, Sendable {
     case exportDestinationInsideStore
     case invalidRecordingReference
     case staleRecordingReference
+    case recordingNameUnavailable
 }
 
 private struct GestureRecordingFileIdentity: Equatable, Sendable {
