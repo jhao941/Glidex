@@ -116,7 +116,8 @@ public struct GestureReplayPlan: Equatable, Sendable {
     }
 
     private static func supportedContactCount(_ count: Int, intent: GestureIntent) -> Bool {
-        intent == .directTouch ? DirectTouchContactLimits.supports(count) : (1...2).contains(count)
+        let maximum = GestureRecordingLimits.standard.maximumContactCount(for: intent)
+        return (1...maximum).contains(count)
     }
 }
 
@@ -132,8 +133,7 @@ package struct PreparedGestureReplay: Sendable {
 }
 
 enum GestureReplayLimits {
-    // Bounds eager plan mapping and Duration conversion; file decoding still needs a separate size guard.
-    static let maximumEventCount = 100_000
+    static let maximumEventCount = GestureRecordingLimits.standard.maximumEventCount
     static let maximumPlaybackDuration: TimeInterval = 3_600
 }
 

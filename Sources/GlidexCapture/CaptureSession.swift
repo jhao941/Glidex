@@ -243,7 +243,11 @@ final class CaptureSession {
     }
 
     func recordings() throws -> [StoredGestureRecording] {
-        try recordingStore.recordings()
+        let catalog = try recordingStore.scan()
+        for issue in catalog.issues {
+            logger.warn("skipping invalid recording path=\(issue.url.path) error=\(issue.reason)")
+        }
+        return catalog.recordings
     }
 
     @discardableResult

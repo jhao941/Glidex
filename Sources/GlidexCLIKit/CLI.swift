@@ -60,7 +60,11 @@ package struct CLI {
         switch command {
         case let .list(directory):
             let store = GestureRecordingStore(directoryURL: directory)
-            let recordings = try store.recordings()
+            let catalog = try store.scan()
+            for issue in catalog.issues {
+                logger.warn("skipping invalid recording path=\(issue.url.path) error=\(issue.reason)")
+            }
+            let recordings = catalog.recordings
             if recordings.isEmpty {
                 print("No recordings in \(directory.path)")
                 return
