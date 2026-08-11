@@ -1,0 +1,97 @@
+import Foundation
+import Testing
+@testable import GlidexCore
+
+@Suite("Process runner", .serialized)
+struct ProcessRunnerTests {
+    @Test("drains stdout and stderr beyond pipe capacity")
+    func drainsLargeOutputFromBothStreams() throws {
+        let byteCount = 1_048_576
+        let script = """
+        /usr/bin/yes O | /usr/bin/head -c \(byteCount) &
+        stdout_pid=$!
+        /usr/bin/yes E | /usr/bin/head -c \(byteCount) >&2 &
+        stderr_pid=$!
+        (
+            /bin/sleep 5
+            /bin/kill -TERM "$stdout_pid" "$stderr_pid" "$$" 2>/dev/null
+        ) >/dev/null 2>&1 &
+        watchdog_pid=$!
+        wait "$stdout_pid"
+        stdout_status=$?
+        wait "$stderr_pid"
+        stderr_status=$?
+        /bin/kill "$watchdog_pid" 2>/dev/null || true
+        wait "$watchdog_pid" 2>/dev/null || true
+        test "$stdout_status" -eq 0 && test "$stderr_status" -eq 0
+        """
+
+        let result = try ProcessRunner.capture("/bin/sh", arguments: ["-c", script])
+
+        #expect(result.terminationStatus == 0)
+        #expect(result.standardOutput.count == byteCount)
+        #expect(result.standardOutput.prefix(2) == Data("O\n".utf8))
+        #expect(result.standardError.count == byteCount)
+        #expect(result.standardError.prefix(2) == Data("E\n".utf8))
+    }
+
+    @Test("collects EOF from a process with no output")
+    func handlesEmptyOutput() throws {
+        let result = try ProcessRunner.capture("/usr/bin/true", arguments: [])
+
+        #expect(result.terminationStatus == 0)
+        #expect(result.standardOutput.isEmpty)
+        #expect(result.standardError.isEmpty)
+    }
+
+    @Test("returns stdout when a successful command also writes stderr")
+    func successfulCommandReturnsStandardOutput() throws {
+        let stdout = try ProcessRunner.run(
+            "/bin/sh",
+            arguments: ["-c", "printf process-output; printf process-warning >&2"]
+        )
+
+        #expect(stdout == Data("process-output".utf8))
+    }
+
+    @Test("reports stderr when a command exits nonzero")
+    func reportsStandardErrorForNonzeroExit() {
+        let script = "printf ignored-output; printf process-runner-error >&2; exit 23"
+        let error = commandFailure(script: script)
+
+        #expect(error == "/bin/sh -c \(script) failed: process-runner-error")
+    }
+
+    @Test("falls back to stdout when a failed command has no stderr")
+    func reportsStandardOutputForNonzeroExitWithoutStandardError() {
+        let script = "printf process-runner-output; exit 42"
+        let error = commandFailure(script: script)
+
+        #expect(error == "/bin/sh -c \(script) failed: process-runner-output")
+    }
+
+    @Test("propagates executable launch failures")
+    func reportsLaunchFailure() {
+        let missingExecutable = FileManager.default.temporaryDirectory
+            .appendingPathComponent("GlidexMissingProcess-\(UUID().uuidString)")
+
+        do {
+            _ = try ProcessRunner.run(missingExecutable.path, arguments: [])
+            Issue.record("expected the missing executable to fail to launch")
+        } catch {
+            let cocoaError = error as NSError
+            #expect(cocoaError.domain == NSCocoaErrorDomain)
+            #expect(cocoaError.code == CocoaError.fileNoSuchFile.rawValue)
+        }
+    }
+
+    private func commandFailure(script: String) -> String {
+        do {
+            _ = try ProcessRunner.run("/bin/sh", arguments: ["-c", script])
+            Issue.record("expected command to exit nonzero")
+            return ""
+        } catch {
+            return String(describing: error)
+        }
+    }
+}

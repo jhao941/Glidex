@@ -1,4 +1,5 @@
 import Foundation
+import GlidexCore
 
 enum DiagnosticsExporter {
     static func export(
@@ -30,16 +31,12 @@ enum DiagnosticsExporter {
         )
 
         try? fileManager.removeItem(at: archiveURL)
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
-        process.arguments = ["-c", "-k", "--sequesterRsrc", "--keepParent", folder.path, archiveURL.path]
-        let errorPipe = Pipe()
-        process.standardError = errorPipe
-        try process.run()
-        process.waitUntilExit()
-        guard process.terminationStatus == 0 else {
-            let data = errorPipe.fileHandleForReading.readDataToEndOfFile()
-            let message = String(data: data, encoding: .utf8) ?? "ditto failed"
+        let result = try ProcessRunner.capture(
+            "/usr/bin/ditto",
+            arguments: ["-c", "-k", "--sequesterRsrc", "--keepParent", folder.path, archiveURL.path]
+        )
+        guard result.terminationStatus == 0 else {
+            let message = String(data: result.standardError, encoding: .utf8) ?? "ditto failed"
             throw CocoaError(.fileWriteUnknown, userInfo: [NSLocalizedDescriptionKey: message])
         }
     }
