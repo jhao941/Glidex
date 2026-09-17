@@ -55,14 +55,19 @@ final class SimulatorWindowTracker {
 
     init(logger: Logger) {
         self.logger = logger
-        self.hosts = [DeviceHubHost(), LegacySimulatorHost()]
+        self.hosts = [DeviceHubHost(logger: logger), LegacySimulatorHost()]
         observeHostActivation()
+    }
+
+    var discoveryDiagnostic: String? {
+        (hosts.first { $0.kind == .deviceHub } as? DeviceHubHost)?.lastDiagnostic
     }
 
     var frontmostHostPID: pid_t? {
         guard let application = NSWorkspace.shared.frontmostApplication,
               SimulatorDisplayHostKind(bundleIdentifier: application.bundleIdentifier) != nil else { return nil }
-        return application.processIdentifier
+        let pids = DisplayHostProcessResolver.processIDs(for: application)
+        return pids.count == 1 ? pids[0] : nil
     }
 
     func discoverTargets(simulatorSize: CGSize) -> [Target] {
@@ -138,7 +143,8 @@ final class SimulatorWindowTracker {
             guard let application = notification.userInfo?[NSWorkspace.applicationUserInfoKey]
                     as? NSRunningApplication,
                   SimulatorDisplayHostKind(bundleIdentifier: application.bundleIdentifier) != nil else { return }
-            let ownerPID = application.processIdentifier
+            let pids = DisplayHostProcessResolver.processIDs(for: application)
+            guard pids.count == 1, let ownerPID = pids.first else { return }
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 self.logger.info(
@@ -225,11 +231,25 @@ private final class DeviceHubHost: SimulatorDisplayHost {
     let kind = SimulatorDisplayHostKind.deviceHub
     private let bundleIdentifier = "com.apple.dt.Devices"
     private var cachedGroups: [pid_t: [AXUIElement]] = [:]
+    private let logger: Logger
+    private(set) var lastDiagnostic: String?
+
+    init(logger: Logger) { self.logger = logger }
+
+    private func diagnose(_ message: String) {
+        guard message != lastDiagnostic else { return }
+        lastDiagnostic = message
+        logger.info("Device Hub discovery: \(message)")
+    }
 
     func discover(simulatorSize: CGSize) -> [SimulatorWindowTracker.Target] {
         NSWorkspace.shared.runningApplications
             .filter { $0.bundleIdentifier == bundleIdentifier }
-            .flatMap { targets(for: $0, rebuildCache: false) }
+            .flatMap { app in
+                let pids = DisplayHostProcessResolver.processIDs(for: app)
+                if pids.isEmpty { diagnose("no valid process for host reportedPID=\(app.processIdentifier)") }
+                return pids.flatMap { targets(for: app, ownerPID: $0, rebuildCache: false) }
+            }
     }
 
     func refresh(
@@ -237,18 +257,18 @@ private final class DeviceHubHost: SimulatorDisplayHost {
         simulatorSize: CGSize
     ) -> SimulatorWindowTracker.Target? {
         guard let app = NSWorkspace.shared.runningApplications.first(where: {
-            $0.processIdentifier == target.ownerPID && $0.bundleIdentifier == bundleIdentifier
+            $0.bundleIdentifier == bundleIdentifier && DisplayHostProcessResolver.processIDs(for: $0).contains(target.ownerPID)
         }) else {
             invalidateCache(ownerPID: target.ownerPID)
             return nil
         }
-        let refreshedTargets = targets(for: app, rebuildCache: false)
+        let refreshedTargets = targets(for: app, ownerPID: target.ownerPID, rebuildCache: false)
         if let exact = refreshedTargets.first(where: {
             $0.descriptor.representsSameDisplay(as: target.descriptor)
         }) { return exact }
         if refreshedTargets.count == 1 { return refreshedTargets[0] }
         invalidateCache(ownerPID: target.ownerPID)
-        let rebuilt = targets(for: app, rebuildCache: true)
+        let rebuilt = targets(for: app, ownerPID: target.ownerPID, rebuildCache: true)
         return rebuilt.count == 1 ? rebuilt[0] : nil
     }
 
@@ -256,18 +276,25 @@ private final class DeviceHubHost: SimulatorDisplayHost {
         cachedGroups[ownerPID] = nil
     }
 
-    private func targets(for app: NSRunningApplication, rebuildCache: Bool) -> [SimulatorWindowTracker.Target] {
-        let pid = app.processIdentifier
+    private func targets(for app: NSRunningApplication, ownerPID pid: pid_t, rebuildCache: Bool) -> [SimulatorWindowTracker.Target] {
         if rebuildCache { cachedGroups[pid] = nil }
         let appElement = AXUIElementCreateApplication(pid)
-        guard let windows: [AXUIElement] = AXSupport.copyAttribute(appElement, kAXWindowsAttribute) else { return [] }
+        AXUIElementSetMessagingTimeout(appElement, 1)
+        var value: CFTypeRef?
+        let error = AXUIElementCopyAttributeValue(appElement, kAXWindowsAttribute as CFString, &value)
+        guard error == .success, let windows = value as? [AXUIElement] else {
+            cachedGroups[pid] = nil
+            diagnose("AXWindows failed pid=\(pid) reportedPID=\(app.processIdentifier) error=\(error.rawValue)")
+            return []
+        }
         let groups: [AXUIElement]
         if let cached = cachedGroups[pid], !cached.isEmpty, cached.allSatisfy({ AXSupport.frame($0) != nil }) {
             groups = cached
         } else {
-            groups = windows.flatMap { AXSupport.findElements(in: $0, subrole: "iOSContentGroup") }
+            groups = AXSupport.uniqueElements(windows.flatMap { AXSupport.findElements(in: $0, subrole: "iOSContentGroup") })
             cachedGroups[pid] = groups
         }
+        diagnose("pid=\(pid) reportedPID=\(app.processIdentifier) windows=\(windows.count) screens=\(groups.count)")
         let metadata = windows.reduce(into: [ObjectIdentifier: DeviceHubMetadata]()) { result, window in
             result[ObjectIdentifier(window)] = AXSupport.deviceHubMetadata(in: window)
         }
@@ -349,7 +376,13 @@ private struct DeviceHubMetadata {
     var runtime: String?
 }
 
-private enum AXSupport {
+enum AXSupport {
+    static func uniqueElements(_ elements: [AXUIElement]) -> [AXUIElement] {
+        elements.reduce(into: []) { result, element in
+            if !result.contains(where: { CFEqual($0, element) }) { result.append(element) }
+        }
+    }
+
     private static let uuidPattern = try! NSRegularExpression(
         pattern: #"[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}"#
     )
@@ -357,14 +390,19 @@ private enum AXSupport {
     static func findElements(in root: AXUIElement, subrole: String) -> [AXUIElement] {
         var results: [AXUIElement] = []
         var visited = 0
-        walk(root, depth: 0, visited: &visited) { element in
+        func search(_ element: AXUIElement, depth: Int) {
+            guard depth <= 10, visited < 1_200 else { return }
+            visited += 1
             let value: String? = copyAttribute(element, kAXSubroleAttribute)
-            if value == subrole { results.append(element) }
+            if value == subrole { results.append(element); return }
+            let children: [AXUIElement] = copyAttribute(element, kAXChildrenAttribute) ?? []
+            for child in children { search(child, depth: depth + 1) }
         }
+        search(root, depth: 0)
         return results
     }
 
-    static func deviceHubMetadata(in window: AXUIElement) -> DeviceHubMetadata {
+    fileprivate static func deviceHubMetadata(in window: AXUIElement) -> DeviceHubMetadata {
         var strings: [String] = []
         var visited = 0
         walk(window, depth: 0, visited: &visited) { element in
@@ -448,6 +486,8 @@ private enum AXSupport {
         guard depth <= 10, visited < 1_200 else { return }
         visited += 1
         visit(element)
+        let subrole: String? = copyAttribute(element, kAXSubroleAttribute)
+        if subrole == "iOSContentGroup" { return }
         guard let children: [AXUIElement] = copyAttribute(element, kAXChildrenAttribute) else { return }
         for child in children { walk(child, depth: depth + 1, visited: &visited, visit: visit) }
     }

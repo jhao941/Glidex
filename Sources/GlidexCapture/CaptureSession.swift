@@ -181,7 +181,8 @@ final class CaptureSession: CaptureAutomationHost, OptionAnchorHost, RawTouchStr
             hostDescriptor: lastHostTarget?.descriptor,
             overlayFrame: overlay.frame,
             overlayVisible: overlay.isVisible,
-            compatibility: compatibility
+            compatibility: compatibility,
+            discoveryDiagnostic: windowTracker.discoveryDiagnostic
         )
     }
 

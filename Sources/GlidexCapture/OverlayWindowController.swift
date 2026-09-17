@@ -152,7 +152,14 @@ final class OverlayWindowController {
         ) { [weak self] notification in
             guard let application = notification.userInfo?[NSWorkspace.applicationUserInfoKey]
                     as? NSRunningApplication else { return }
-            let ownerPID = application.processIdentifier
+            let ownerPID: pid_t
+            if SimulatorDisplayHostKind(bundleIdentifier: application.bundleIdentifier) != nil {
+                let pids = DisplayHostProcessResolver.processIDs(for: application)
+                guard pids.count == 1, let pid = pids.first else { return }
+                ownerPID = pid
+            } else {
+                ownerPID = application.processIdentifier
+            }
             Task { @MainActor [weak self] in
                 self?.handleHostApplicationActivated(ownerPID: ownerPID)
             }

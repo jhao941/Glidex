@@ -11,6 +11,7 @@ struct CaptureDiagnostics {
     let overlayFrame: CGRect
     let overlayVisible: Bool
     let compatibility: CompatibilitySelfCheck
+    var discoveryDiagnostic: String? = nil
 
     func report(recovery: String?) -> String {
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
@@ -51,6 +52,7 @@ struct CaptureDiagnostics {
                 "  Device type: \(target?.deviceType ?? "Unknown")\n" +
                 "  Point size: \(target.map { size($0.pointSize.cgSize) } ?? "Unknown")",
             "Display Host\n" +
+                "  Discovery: \(discoveryDiagnostic ?? "Not sampled")\n" +
                 "  Kind: \(host.map { hostName($0.hostKind) } ?? "None")\n" +
                 "  PID: \(host.map { String($0.ownerPID) } ?? "None")\n" +
                 "  Window: \(host?.windowTitle ?? "Unknown")\n" +
