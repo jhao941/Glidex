@@ -376,7 +376,9 @@ final class CaptureSession: CaptureAutomationHost, OptionAnchorHost, RawTouchStr
                 "selected injection toolchain=\(resolution.developerDirectory) displayHost=\(tracked.descriptor.hostKind.rawValue) displayHostToolchain=\(tracked.descriptor.developerDirectory ?? "unknown")"
             )
             try injector.useDeveloperDirectory(resolution)
-            let target = try injector.selectTarget(udid: record.udid)
+            let prepared = try injector.prepareTarget(record)
+            injector.commitTarget(prepared)
+            let target = prepared.target
 
             nativeTarget = target
             state.resetAnchorLockForAttachment()
@@ -481,7 +483,7 @@ final class CaptureSession: CaptureAutomationHost, OptionAnchorHost, RawTouchStr
                 target = currentTarget
                 preparedTarget = nil
             } else {
-                let prepared = try injector.prepareTarget(udid: record.udid)
+                let prepared = try injector.prepareTarget(record)
                 target = prepared.target
                 preparedTarget = prepared
                 coordinator.prepareForDeviceChange()

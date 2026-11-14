@@ -24,6 +24,7 @@ public final class SimulatorInjector {
     public func probe() throws {
         logger.info("probing private frameworks")
         _ = try listBootedSimulators()
+        try resolver.probeCoreSimulatorClasses()
         try simulatorKit.probe()
         try backend.probeFactories()
     }
@@ -65,6 +66,11 @@ public final class SimulatorInjector {
         guard let simulator = devices.first(where: { $0.udid.matchesSimulatorUDID(udid) }) else {
             throw GlidexError.simulatorNotFound("booted simulator not found for UDID \(udid)")
         }
+        return try prepareTarget(simulator)
+    }
+
+    /// Prepares a Simulator the caller has just listed, without listing again.
+    public func prepareTarget(_ simulator: BootedSimulatorRecord) throws -> PreparedTarget {
         try requireSupportedRuntime(simulator)
         return PreparedTarget(simulator: simulator, target: try resolvedTarget(for: simulator))
     }

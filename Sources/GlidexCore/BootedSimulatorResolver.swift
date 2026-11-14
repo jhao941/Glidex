@@ -17,10 +17,10 @@ final class BootedSimulatorResolver {
         developerDirectory = path
     }
 
+    /// Runs on every attachment retry, so it does only the listing. Class probing is
+    /// diagnostic output and belongs to `probeCoreSimulatorClasses()`.
     func listBootedSimulators() throws -> [BootedSimulatorRecord] {
-        _ = try? loader.loadFramework(at: coreSimulatorFramework)
-        try probeCoreSimulatorClasses()
-        return try listViaSimctl()
+        try listViaSimctl()
     }
 
     func resolveSimDevice(udid: String) throws -> AnyObject {
@@ -80,6 +80,7 @@ final class BootedSimulatorResolver {
     }
 
     func probeCoreSimulatorClasses() throws {
+        _ = try? loader.loadFramework(at: coreSimulatorFramework)
         logClass("SimServiceContext", interestingSelectors: [
             ("sharedServiceContextForDeveloperDir:error:", true),
             ("defaultDeviceSetWithError:", false),
