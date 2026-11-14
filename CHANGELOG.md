@@ -2,6 +2,16 @@
 
 All notable changes to Glidex will be documented in this file.
 
+## Unreleased
+
+- Decline Simulators running iOS 27 or later with a clear menu bar status and
+  CLI error. Simulators running iOS 26 or earlier are unaffected, including
+  under Xcode 27.
+- Keep the framework-built single-touch message intact instead of rebuilding
+  it from a partial layout.
+- Fix `glidex recordings replay` exiting before the final touch-up was sent,
+  which could leave a contact held down in the Simulator.
+
 ## 0.2.1 - 2026-07-26
 
 - Increase the default Direct Touch limit from five to ten contacts, including

@@ -104,6 +104,8 @@
 "Accessibility permission is required" = "需要辅助功能权限";
 "Simulator is not running" = "Simulator 未运行";
 "Multiple Simulator targets could not be matched" = "无法匹配多个 Simulator 目标";
+"%@ Simulators are not supported" = "不支持 %@ 的 Simulator";
+"Glidex works with Simulators up to iOS 26. Show an iOS 26 or earlier Simulator and Glidex will connect to it." = "Glidex 适用于 iOS 26 及更早版本的 Simulator。显示一个 iOS 26 或更早版本的 Simulator 后，Glidex 会自动连接。";
 "MultitouchSupport unavailable: %@" = "MultitouchSupport 不可用：%@";
 "HID backend failed: %@" = "HID 后端失败：%@";
 "Allow Glidex under System Settings > Privacy & Security > Accessibility, then choose Reconnect to Simulator." = "请在系统设置 > 隐私与安全性 > 辅助功能中允许 Glidex，然后选择重新连接 Simulator。";

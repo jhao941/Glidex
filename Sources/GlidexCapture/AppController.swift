@@ -246,6 +246,8 @@ final class AppController: NSObject, NSApplicationDelegate {
             L10n.text("Boot and show one Simulator device, then choose Reconnect to Simulator.")
         case .ambiguousTarget:
             L10n.text("Leave one Simulator window visible or close unrelated Simulator windows, then choose Reconnect to Simulator.")
+        case .unsupportedRuntime:
+            L10n.text("Glidex works with Simulators up to iOS 26. Show an iOS 26 or earlier Simulator and Glidex will connect to it.")
         case .multitouchUnavailable:
             L10n.text("Reconnect the trackpad or restart Glidex. Diagnostics remain available from the CLI.")
         case .hidInitialization:

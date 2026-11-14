@@ -342,7 +342,24 @@ final class CaptureSession: CaptureAutomationHost, OptionAnchorHost, RawTouchStr
         }
     }
 
+    /// Declines a Simulator whose runtime Glidex does not serve, leaving a status that says
+    /// so. Retrying keeps looking, so focusing a supported Simulator connects on its own.
+    private func declinesUnsupportedRuntime(of record: BootedSimulatorRecord) -> Bool {
+        guard !record.hasSupportedRuntime else { return false }
+        let error = GlidexRuntimeError.unsupportedRuntime(
+            SimulatorRuntimeSupport.displayVersion(ofRuntime: record.runtime)
+        )
+        if state.snapshot.status != .error(error) {
+            logger.warn("declining Simulator with unsupported runtime name=\(record.name) runtime=\(record.runtime)")
+        }
+        detach(reason: error.message)
+        state.transition(to: .error(error))
+        scheduleRetry()
+        return true
+    }
+
     private func attach(record: BootedSimulatorRecord, tracked: SimulatorWindowTracker.Target) {
+        guard !declinesUnsupportedRuntime(of: record) else { return }
         do {
             state.transition(to: .connecting)
             stopActiveInput(reason: "Simulator target changing")
@@ -450,6 +467,7 @@ final class CaptureSession: CaptureAutomationHost, OptionAnchorHost, RawTouchStr
         }
 
         let isSameDevice = record.udid.matchesSimulatorUDID(currentTarget.udid)
+        guard isSameDevice || !declinesUnsupportedRuntime(of: record) else { return false }
         guard isSameDevice || automationState.isIdle else {
             logger.warn("ignoring device switch while gesture automation is active target=\(record.udid)")
             return false
@@ -632,6 +650,13 @@ final class CaptureSession: CaptureAutomationHost, OptionAnchorHost, RawTouchStr
     }
 
     private func wait(reason: String) {
+        detach(reason: reason)
+        state.transition(to: .waiting(reason))
+        scheduleRetry()
+    }
+
+    /// Stops input and forgets the current Simulator, so the next attempt starts clean.
+    private func detach(reason: String) {
         stopActiveInput(reason: reason)
         selectedTarget = nil
         nativeTarget = nil
@@ -639,8 +664,6 @@ final class CaptureSession: CaptureAutomationHost, OptionAnchorHost, RawTouchStr
         calibration.reset()
         lastSimulatorPID = nil
         overlay.hide()
-        state.transition(to: .waiting(reason))
-        scheduleRetry()
     }
 
     private func fail(_ error: GlidexRuntimeError, retry: Bool = false) {

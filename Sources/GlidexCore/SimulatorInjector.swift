@@ -65,6 +65,7 @@ public final class SimulatorInjector {
         guard let simulator = devices.first(where: { $0.udid.matchesSimulatorUDID(udid) }) else {
             throw GlidexError.simulatorNotFound("booted simulator not found for UDID \(udid)")
         }
+        try requireSupportedRuntime(simulator)
         return PreparedTarget(simulator: simulator, target: try resolvedTarget(for: simulator))
     }
 
@@ -143,9 +144,19 @@ public final class SimulatorInjector {
             let summary = devices.map { "\($0.name) [\($0.udid)]" }.joined(separator: ", ")
             throw GlidexError.simulatorNotFound("multiple booted simulators require explicit selection: \(summary)")
         }
+        try requireSupportedRuntime(only)
         selectedSimulator = only
         logger.info("selected sole booted simulator name=\(only.name) udid=\(only.udid)")
         return only
+    }
+
+    private func requireSupportedRuntime(_ simulator: BootedSimulatorRecord) throws {
+        guard simulator.hasSupportedRuntime else {
+            throw GlidexError.unsupported(
+                "\(simulator.name) runs \(SimulatorRuntimeSupport.displayVersion(ofRuntime: simulator.runtime)); " +
+                    "Glidex supports Simulators up to iOS \(SimulatorRuntimeSupport.firstUnsupportedMajorVersion - 1)"
+            )
+        }
     }
 
     private func resolvedTarget(for simulator: BootedSimulatorRecord) throws -> SimulatorTarget {

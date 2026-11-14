@@ -74,6 +74,8 @@ enum StatusItemText {
             L10n.text("Simulator is not running")
         case .ambiguousTarget:
             L10n.text("Multiple Simulator targets could not be matched")
+        case let .unsupportedRuntime(version):
+            L10n.text("%@ Simulators are not supported", version)
         case let .multitouchUnavailable(detail):
             L10n.text("MultitouchSupport unavailable: %@", detail)
         case let .hidInitialization(detail):

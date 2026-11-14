@@ -30,7 +30,7 @@ Glidex 同时支持旧版 Simulator 应用和 Xcode Device Hub。项目使用未
 
 - macOS 14 或更高版本
 - Apple Silicon Mac
-- 安装了 iOS Simulator runtime 的 Xcode
+- 安装了 iOS 26 或更早版本 Simulator runtime 的 Xcode
 - 自动连接时需要一个可见且已启动的 iPhone Simulator
 - Glidex 的辅助功能权限
 
@@ -86,7 +86,7 @@ DMG、生成 SHA-256 校验值，然后创建 GitHub Release。所需凭据和�
 
 将触控板表面映射到 Simulator 屏幕。每个真实触点对应一个 Simulator 触点，默认最多支持十个触点。使用 `Control-Option-D` 在 Direct Touch 与之前的模式之间切换。
 
-默认的十点限制是一个保守值。实验中曾在运行 iOS 27 beta 4 的 iPhone 17 Pro Simulator 上观测到最多二十个同时触点，但这是特定环境下的观测结果，不代表兼容性保证。如需继续提高上限进行实验，请同时修改 `Sources/GlidexCore/DirectTouchFramePlanner.swift` 中的 `DirectTouchContactLimits.maximum` 和 `Sources/CGlidexShim/IndigoMessageBuilder.m` 中的 `STMaximumDirectTouchContacts`，并保持两个值一致。
+默认的十点限制是一个保守值。如需提高上限进行实验，请同时修改 `Sources/GlidexCore/DirectTouchFramePlanner.swift` 中的 `DirectTouchContactLimits.maximum` 和 `Sources/CGlidexShim/IndigoMessageBuilder.m` 中的 `STMaximumDirectTouchContacts`，并保持两个值一致。
 
 ### Point 与 Edge
 
@@ -141,6 +141,7 @@ Replay 在手势识别之后的 `TouchSink` 层进入，因此能为所有输入
 
 ## 已知限制
 
+- 不支持 iOS 27 及更高版本的 Simulator：Glidex 会拒绝连接并在菜单栏说明原因。iOS 26 及更早版本的 Simulator 不受影响，包括在 Xcode 27 下运行时。
 - Apple 私有 API 可能在 Xcode 或 macOS 更新后失效。
 - 自动连接遇到多个候选 Simulator 窗口时会拒绝猜测。
 - 部分 Simulator 或系统 UI 版本存在自身的手势问题。将行为归因于 Glidex 前，请在多个 iOS runtime 上验证。

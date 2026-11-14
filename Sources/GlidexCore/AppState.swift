@@ -22,6 +22,7 @@ public enum GlidexRuntimeError: Equatable, Sendable {
     case accessibilityPermission
     case simulatorNotRunning
     case ambiguousTarget
+    case unsupportedRuntime(String)
     case multitouchUnavailable(String)
     case hidInitialization(String)
     case other(String)
@@ -34,6 +35,8 @@ public enum GlidexRuntimeError: Equatable, Sendable {
             "Simulator is not running"
         case .ambiguousTarget:
             "Multiple Simulator targets could not be matched"
+        case let .unsupportedRuntime(version):
+            "\(version) Simulators are not supported"
         case let .multitouchUnavailable(detail):
             "MultitouchSupport unavailable: \(detail)"
         case let .hidInitialization(detail):

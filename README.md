@@ -35,7 +35,7 @@ between macOS and Xcode releases.
 
 - macOS 14 or later
 - Apple Silicon Mac
-- Xcode with an iOS Simulator runtime
+- Xcode with an iOS 26 or earlier Simulator runtime
 - One visible, booted iPhone Simulator for automatic attachment
 - Accessibility permission for Glidex
 
@@ -100,10 +100,8 @@ Maps the trackpad surface to the Simulator screen. One physical finger becomes
 one Simulator contact, two fingers become two contacts, and so on up to ten.
 Use `Control-Option-D` to switch between Direct Touch and the previous mode.
 
-The default ten-contact limit is conservative. In testing, an iPhone 17 Pro
-Simulator running iOS 27 beta 4 delivered up to twenty simultaneous contacts,
-but this is an environment-specific observation rather than a compatibility
-guarantee. To experiment with a higher limit, change both
+The default ten-contact limit is conservative. To experiment with a higher
+limit, change both
 `DirectTouchContactLimits.maximum` in
 `Sources/GlidexCore/DirectTouchFramePlanner.swift` and
 `STMaximumDirectTouchContacts` in
@@ -172,6 +170,9 @@ for deeper implementation notes.
 
 ## Known Limitations
 
+- Simulators running iOS 27 or later are not supported: Glidex declines to
+  attach and says why in the menu bar. Simulators running iOS 26 or earlier
+  are unaffected, including under Xcode 27.
 - Apple private APIs can break after an Xcode or macOS update.
 - Automatic attachment rejects ambiguous Simulator windows instead of guessing.
 - Some Simulator or system UI builds have their own gesture bugs. Validate on
