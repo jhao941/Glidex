@@ -7,7 +7,6 @@
 
 static const unsigned int STButtonEventTypeDown = 0x1;
 static const unsigned int STButtonEventTypeUp = 0x2;
-static const unsigned int STTouchTarget = 0x32;
 enum {
     // SimulatorKit's private message uses 0xA0-byte slots; this is not sizeof(IndigoPayload).
     STIndigoWirePayloadStride = 0xA0,
@@ -159,7 +158,7 @@ static STIndigoMessageForMouseNSEventFunc st_lookup_mouse_factory(const char **e
     return STMouseFactory;
 }
 
-void *st_create_indigo_touch_message(CGPoint point, CGSize screenPointSize, int direction, size_t *messageSizeOut, const char **errorOut) {
+void *st_create_indigo_touch_message(CGPoint point, CGSize screenPointSize, int direction, uint32_t target, size_t *messageSizeOut, const char **errorOut) {
     st_reset_builder_outputs(messageSizeOut, errorOut);
     STIndigoMessageForMouseNSEventFunc factory = st_lookup_mouse_factory(errorOut);
     if (factory == NULL) {
@@ -167,7 +166,7 @@ void *st_create_indigo_touch_message(CGPoint point, CGSize screenPointSize, int 
     }
 
     CGPoint ratio = st_screenRatioFromPoint(point, screenPointSize);
-    IndigoMessage *seed = factory(&ratio, NULL, STTouchTarget, st_eventTypeForDirection(direction), screenPointSize, 0);
+    IndigoMessage *seed = factory(&ratio, NULL, target, st_eventTypeForDirection(direction), screenPointSize, 0);
     if (seed == NULL) {
         if (errorOut != NULL) {
             *errorOut = strdup("mouse factory returned NULL for single touch seed");
@@ -198,7 +197,7 @@ void *st_create_indigo_touch_message(CGPoint point, CGSize screenPointSize, int 
     return seed;
 }
 
-void *st_create_indigo_two_finger_touch_message(CGPoint finger1, CGPoint finger2, CGSize screenPointSize, int direction, size_t *messageSizeOut, const char **errorOut) {
+void *st_create_indigo_two_finger_touch_message(CGPoint finger1, CGPoint finger2, CGSize screenPointSize, int direction, uint32_t target, size_t *messageSizeOut, const char **errorOut) {
     st_reset_builder_outputs(messageSizeOut, errorOut);
     STIndigoMessageForMouseNSEventFunc factory = st_lookup_mouse_factory(errorOut);
     if (factory == NULL) {
@@ -207,7 +206,7 @@ void *st_create_indigo_two_finger_touch_message(CGPoint finger1, CGPoint finger2
 
     CGPoint ratio1 = st_screenRatioFromPoint(finger1, screenPointSize);
     CGPoint ratio2 = st_screenRatioFromPoint(finger2, screenPointSize);
-    IndigoMessage *message = factory(&ratio1, &ratio2, STTouchTarget, st_eventTypeForDirection(direction), screenPointSize, 0);
+    IndigoMessage *message = factory(&ratio1, &ratio2, target, st_eventTypeForDirection(direction), screenPointSize, 0);
     if (message == NULL) {
         if (errorOut != NULL) {
             *errorOut = strdup("mouse factory returned NULL for two-finger touch seed");
@@ -233,7 +232,7 @@ void *st_create_indigo_two_finger_touch_message(CGPoint finger1, CGPoint finger2
     return message;
 }
 
-void *st_create_indigo_direct_touch_message(const CGPoint *points, const uint32_t *identifiers, const uint8_t *phases, size_t contactCount, CGSize screenPointSize, size_t *messageSizeOut, const char **errorOut) {
+void *st_create_indigo_direct_touch_message(const CGPoint *points, const uint32_t *identifiers, const uint8_t *phases, size_t contactCount, CGSize screenPointSize, uint32_t target, size_t *messageSizeOut, const char **errorOut) {
     st_reset_builder_outputs(messageSizeOut, errorOut);
     if (contactCount < 1 || contactCount > STMaximumDirectTouchContacts || points == NULL || identifiers == NULL || phases == NULL) {
         if (errorOut != NULL) {
@@ -301,7 +300,9 @@ void *st_create_indigo_direct_touch_message(const CGPoint *points, const uint32_
         CFRelease(finger);
     }
 
-    void *message = STTrackpadFactory(parent);
+    // Newer SimulatorKit takes the target as a second argument; older builds ignore it.
+    // Either way the target is also written into every payload slot below.
+    void *message = STTrackpadFactory(parent, target);
     CFRelease(parent);
     if (message == NULL) {
         if (errorOut != NULL) {
@@ -318,7 +319,6 @@ void *st_create_indigo_direct_touch_message(const CGPoint *points, const uint32_
     }
     size_t targetOffset = STTouchTargetOffset;
     while (st_range_fits(messageSize, targetOffset, sizeof(uint32_t))) {
-        const uint32_t target = STTouchTarget;
         if (!st_write_message_bytes(message, messageSize, targetOffset, &target, sizeof(target))) {
             break;
         }

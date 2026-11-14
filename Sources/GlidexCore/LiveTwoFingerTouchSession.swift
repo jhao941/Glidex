@@ -96,7 +96,8 @@ public final class LiveTwoFingerTouchSession: @unchecked Sendable {
                 finger1: fingers.0,
                 finger2: fingers.1,
                 screenPointSize: metrics.pointSize,
-                direction: direction
+                direction: direction,
+                target: metrics.touchTarget
             )
             logTouchEventIfEnabled(description: description, direction: direction, fingers: fingers)
             logMessageIfEnabled(message)

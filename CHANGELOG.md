@@ -7,6 +7,13 @@ All notable changes to Glidex will be documented in this file.
 - Decline Simulators running iOS 27 or later with a clear menu bar status and
   CLI error. Simulators running iOS 26 or earlier are unaffected, including
   under Xcode 27.
+- Fix touches being silently dropped on some Simulator boots under Xcode 27.
+  Glidex addressed the main screen with a fixed legacy target that newer
+  SimulatorKit builds no longer register reliably; it now addresses the
+  integrated screen by ID, as SimulatorKit itself does. Older Xcode versions
+  keep the legacy target.
+- Remove the experimental `digitizer-tap` and `swift-probe` commands, and make
+  `glidex probe` check only what Glidex uses so it passes under Xcode 27.
 - Keep the framework-built single-touch message intact instead of rebuilding
   it from a partial layout.
 - Fix `glidex recordings replay` exiting before the final touch-up was sent,

@@ -182,51 +182,56 @@ STObjCObject st_alloc_init_object_error_catching(Class cls, SEL selector, STObjC
     }
 }
 
-void st_invokeVoidPointerBoolPointerBlockCatching(STObjCObject target, SEL selector, const void *arg1, BOOL arg2, STObjCObject arg3, STObjCObject arg4, const char **exceptionOut) {
-    @try {
-        STObjCMsgSendVoidPointerBoolPointerBlockFunc fn = (STObjCMsgSendVoidPointerBoolPointerBlockFunc)objc_msgSend;
-        fn(target, selector, arg1, arg2, arg3, arg4);
-    } @catch (NSException *exception) {
-        if (exceptionOut != NULL) {
-            *exceptionOut = strdup(exception.reason.UTF8String ?: "");
-        }
+static const long STScreenTypeIntegrated = 0;
+
+BOOL st_copy_integrated_screen_id(STObjCObject simDevice, uint32_t *screenIDOut) {
+    if (simDevice == NULL || screenIDOut == NULL) {
+        return NO;
     }
-}
+    SEL ioSelector = NSSelectorFromString(@"io");
+    SEL portsSelector = NSSelectorFromString(@"ioPorts");
+    SEL descriptorSelector = NSSelectorFromString(@"descriptor");
+    SEL propertiesSelector = NSSelectorFromString(@"screenProperties");
+    SEL screenTypeSelector = NSSelectorFromString(@"screenType");
+    SEL screenIDSelector = NSSelectorFromString(@"screenID");
+    typedef id (*ObjectGetter)(id, SEL);
+    typedef long (*LongGetter)(id, SEL);
+    typedef uint32_t (*UInt32Getter)(id, SEL);
 
-void st_call_swift_digitizer_touch(void *function, STObjCObject digitizerView, const void *touchEvent, STObjCObject hidClient) {
-#if defined(__arm64__)
-    register void *x0 __asm__("x0") = digitizerView;
-    register const void *x1 __asm__("x1") = touchEvent;
-    register void *x20 __asm__("x20") = hidClient;
-    __asm__ volatile(
-        "blr %3"
-        : "+r"(x0), "+r"(x1), "+r"(x20)
-        : "r"(function)
-        : "x2", "x3", "x4", "x5", "x6", "x7", "x8", "x9", "x10", "x11", "x12", "x13", "x14", "x15", "x16", "x17", "x30",
-          "v0", "v1", "v2", "v3", "v4", "v5", "v6", "v7", "memory");
-#else
-    (void)function;
-    (void)digitizerView;
-    (void)touchEvent;
-    (void)hidClient;
-#endif
-}
-
-void st_call_swift_display_connect(void *function, STObjCObject displayView, STObjCObject screen, unsigned long inputs) {
-#if defined(__arm64__)
-    register void *x0 __asm__("x0") = screen;
-    register unsigned long x1 __asm__("x1") = inputs;
-    register void *x20 __asm__("x20") = displayView;
-    __asm__ volatile(
-        "blr %3"
-        : "+r"(x0), "+r"(x1), "+r"(x20)
-        : "r"(function)
-        : "x2", "x3", "x4", "x5", "x6", "x7", "x8", "x9", "x10", "x11", "x12", "x13", "x14", "x15", "x16", "x17", "x21", "x30",
-          "v0", "v1", "v2", "v3", "v4", "v5", "v6", "v7", "memory");
-#else
-    (void)function;
-    (void)displayView;
-    (void)screen;
-    (void)inputs;
-#endif
+    @try {
+        id device = (__bridge id)simDevice;
+        if (![device respondsToSelector:ioSelector]) {
+            return NO;
+        }
+        id io = ((ObjectGetter)objc_msgSend)(device, ioSelector);
+        if (![io respondsToSelector:portsSelector]) {
+            return NO;
+        }
+        id ports = ((ObjectGetter)objc_msgSend)(io, portsSelector);
+        if (![ports isKindOfClass:[NSArray class]]) {
+            return NO;
+        }
+        for (id port in (NSArray *)ports) {
+            if (![port respondsToSelector:descriptorSelector]) {
+                continue;
+            }
+            id descriptor = ((ObjectGetter)objc_msgSend)(port, descriptorSelector);
+            if (![descriptor respondsToSelector:propertiesSelector]) {
+                continue;
+            }
+            id properties = ((ObjectGetter)objc_msgSend)(descriptor, propertiesSelector);
+            if (![properties respondsToSelector:screenTypeSelector] ||
+                ![properties respondsToSelector:screenIDSelector]) {
+                continue;
+            }
+            if (((LongGetter)objc_msgSend)(properties, screenTypeSelector) != STScreenTypeIntegrated) {
+                continue;
+            }
+            *screenIDOut = ((UInt32Getter)objc_msgSend)(properties, screenIDSelector);
+            return YES;
+        }
+    } @catch (NSException *exception) {
+        return NO;
+    }
+    return NO;
 }

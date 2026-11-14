@@ -16,6 +16,7 @@ struct IndigoMessageBuilderAllocationTests {
             CGPoint(x: 100, y: 200),
             CGSize(width: 400, height: 800),
             1,
+            testTouchTarget,
             &messageSize,
             &errorCString
         )
@@ -40,6 +41,7 @@ struct IndigoMessageBuilderAllocationTests {
             CGPoint(x: 100, y: 200),
             CGSize(width: 400, height: 800),
             1,
+            testTouchTarget,
             &messageSize,
             &errorCString
         )
@@ -56,7 +58,8 @@ struct IndigoMessageBuilderAllocationTests {
         #expect(readDouble(from: message, offset: 0x3C) == 0.25)
         #expect(readDouble(from: message, offset: 0x44) == 0.25)
         #expect(readDouble(from: message, offset: 0xDC) == 0.25)
-        #expect(readDouble(from: message, offset: 0xE4) == 0.25)
+        #expect(readDouble(from: message, offset: 0xE4) == 0.25)        // The caller's target reaches the framework factory unchanged.
+        #expect(message.load(fromByteOffset: 0x6C, as: UInt32.self) == testTouchTarget)
     }
 
     @Test("two-finger builder rejects an undersized factory allocation")
@@ -71,6 +74,7 @@ struct IndigoMessageBuilderAllocationTests {
             CGPoint(x: 300, y: 600),
             CGSize(width: 400, height: 800),
             1,
+            testTouchTarget,
             &messageSize,
             &errorCString
         )
@@ -110,6 +114,7 @@ struct IndigoMessageBuilderAllocationTests {
             CGPoint(x: 300, y: 600),
             CGSize(width: 400, height: 800),
             1,
+            testTouchTarget,
             &messageSize,
             &errorCString
         )
@@ -148,11 +153,13 @@ private let shortMouseFactory: MouseFactory = { _, _, _, _, _, _ in
     calloc(1, 1)
 }
 
+private let testTouchTarget: UInt32 = 0x4000_0001
 private let singleTouchMessageSize = 0x160
 private let twoFingerMessageMinimumSize = 0x18C
 
-private let singleTouchMouseFactory: MouseFactory = { _, _, _, _, _, _ in
+private let singleTouchMouseFactory: MouseFactory = { _, _, target, _, _, _ in
     guard let message = calloc(1, 0x180) else { return nil }
+    message.storeBytes(of: UInt32(target), toByteOffset: 0x6C, as: UInt32.self)
     message.storeBytes(of: UInt8(0xA5), toByteOffset: 0xB0, as: UInt8.self)
     message.storeBytes(of: UInt8(0x5A), toByteOffset: 0x150, as: UInt8.self)
     message.storeBytes(of: UInt8(0xC3), toByteOffset: 0x170, as: UInt8.self)

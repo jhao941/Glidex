@@ -5,12 +5,10 @@ enum CLICommand: Equatable {
     case help
     case list
     case tap(CGPoint)
-    case digitizerTap(CGPoint)
     case drag(from: CGPoint, to: CGPoint, duration: TimeInterval)
     case liveDrag(from: CGPoint, to: CGPoint, duration: TimeInterval)
     case pinch(center: CGPoint, scale: Double, duration: TimeInterval)
     case probe
-    case swiftProbe
     case multitouchProbe(duration: TimeInterval, mode: Int32, source: MultitouchProbeSource)
     case recordings(RecordingsCommand)
 }
@@ -41,11 +39,6 @@ enum CLICommandParser {
             let point = try parser.xyPoint(xFlag: "--x", yFlag: "--y")
             try parser.finish()
             return .tap(point)
-        case "digitizer-tap":
-            var parser = ArgumentCursor(Array(arguments.dropFirst(2)))
-            let point = try parser.xyPoint(xFlag: "--x", yFlag: "--y")
-            try parser.finish()
-            return .digitizerTap(point)
         case "drag", "live-drag":
             var parser = ArgumentCursor(Array(arguments.dropFirst(2)))
             let from = try parser.point(for: "--from")
@@ -70,10 +63,6 @@ enum CLICommandParser {
             var parser = ArgumentCursor(Array(arguments.dropFirst(2)))
             try parser.finish()
             return .probe
-        case "swift-probe":
-            var parser = ArgumentCursor(Array(arguments.dropFirst(2)))
-            try parser.finish()
-            return .swiftProbe
         case "multitouch-probe":
             var parser = ArgumentCursor(Array(arguments.dropFirst(2)))
             let duration = try parser.double(for: "--duration", defaultValue: 10)

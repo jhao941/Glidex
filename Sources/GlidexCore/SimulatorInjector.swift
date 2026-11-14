@@ -29,14 +29,6 @@ public final class SimulatorInjector {
         try backend.probeFactories()
     }
 
-    public func swiftProbe() throws {
-        try simulatorKit.load()
-        guard let framework = simulatorKit.framework else {
-            throw GlidexError.frameworkLoadFailed("SimulatorKit framework not loaded")
-        }
-        try SwiftMetadataProbe.run(framework: framework, logger: logger)
-    }
-
     public func multitouchProbe(duration: TimeInterval, mode: Int32, source: MultitouchProbeSource) throws {
         try GestureCommandValidation.validateProbeDuration(duration, label: "probe duration")
         let probe = MultitouchSupportProbe(logger: logger, loader: loader)
@@ -89,14 +81,6 @@ public final class SimulatorInjector {
         let simulator = try selectTarget()
         let simDevice = try resolver.resolveSimDevice(udid: simulator.udid)
         try backend.attemptTap(on: simulator, simDevice: simDevice, point: point)
-    }
-
-    @MainActor
-    public func digitizerTap(at point: CGPoint) throws {
-        try GestureCommandValidation.validatePoint(point, label: "digitizer tap point")
-        let simulator = try selectTarget()
-        let simDevice = try resolver.resolveSimDevice(udid: simulator.udid)
-        try backend.attemptDigitizerTap(on: simulator, simDevice: simDevice, point: point)
     }
 
     public func drag(from: CGPoint, to: CGPoint, duration: TimeInterval) throws {

@@ -11,25 +11,19 @@ final class SimulatorKitLoader {
         UInt64
     ) -> UnsafeMutableRawPointer?
 
-    typealias IndigoHIDMessageForScrollEventFn = @convention(c) (
-        UInt32,
-        Double,
-        Double,
-        Double,
-        UInt64
-    ) -> UnsafeMutableRawPointer?
-
     typealias IndigoHIDMessageForTrackpadEventFn = @convention(c) (
         UnsafeRawPointer
     ) -> UnsafeMutableRawPointer?
-
-    typealias IndigoHIDTargetForScreenFn = @convention(c) (AnyObject) -> UInt64
 
     let logger: Logger
     let loader: PrivateFrameworkLoader
     private var frameworkPath: String
 
     private(set) var framework: PrivateFrameworkHandle?
+    /// SimulatorKit builds that still export `IndigoHIDTargetForScreen` address the main
+    /// screen with the fixed legacy target. Builds without it address screens by ID.
+    /// Meaningful once `load()` has run, which creating a HID client guarantees.
+    private(set) var usesLegacyTouchTargets = true
 
     init(logger: Logger, loader: PrivateFrameworkLoader) {
         self.logger = logger
@@ -68,6 +62,7 @@ final class SimulatorKitLoader {
         )
         st_set_indigo_mouse_factory(unsafeBitCast(mouseFactory, to: UnsafeMutableRawPointer.self))
         st_set_indigo_trackpad_factory(unsafeBitCast(trackpadFactory, to: UnsafeMutableRawPointer.self))
+        usesLegacyTouchTargets = dlsym(loadedFramework.handle, "IndigoHIDTargetForScreen") != nil
         framework = loadedFramework
     }
 
@@ -78,72 +73,6 @@ final class SimulatorKitLoader {
             ("initWithDevice:error:", false),
             ("sendWithMessage:freeWhenDone:completionQueue:completion:", false),
         ])
-        logClass("SimulatorKit.SimDeviceScreen", selectors: [
-            ("initWithDevice:screenID:", false),
-            ("screen", false),
-            ("screenID", false),
-            ("isDefault", false),
-        ])
-        logClass("SimulatorKit.SimDisplayView", selectors: [
-            ("setDevice:", false),
-            ("device", false),
-        ])
-        logClass("SimulatorKit.SimDigitizerInputView", selectors: [
-            ("initWithFrame:", false),
-            ("delegate", false),
-            ("setDelegate:", false),
-            ("isEnabled", false),
-            ("setEnabled:", false),
-        ])
-
-        let exportedSymbols = [
-            "_IndigoHIDMessageForMouseNSEvent",
-            "_IndigoHIDMessageForScrollEvent",
-            "_IndigoHIDTargetForScreen",
-        ]
-
-        guard let framework else {
-            return
-        }
-        for symbol in exportedSymbols {
-            if dlsym(framework.handle, symbol) != nil {
-                logger.info("exported symbol found: \(symbol)")
-            } else {
-                logger.warn("exported symbol missing: \(symbol)")
-            }
-        }
-    }
-
-    func indigoMouseFactory() throws -> IndigoHIDMessageForMouseNSEventFn {
-        try load()
-        guard let framework else {
-            throw GlidexError.frameworkLoadFailed("SimulatorKit framework not loaded")
-        }
-        return try loader.symbol(
-            named: "IndigoHIDMessageForMouseNSEvent",
-            in: framework,
-            as: IndigoHIDMessageForMouseNSEventFn.self
-        )
-    }
-
-    func indigoScrollFactory() throws -> IndigoHIDMessageForScrollEventFn {
-        try load()
-        guard let framework else {
-            throw GlidexError.frameworkLoadFailed("SimulatorKit framework not loaded")
-        }
-        return try loader.symbol(
-            named: "IndigoHIDMessageForScrollEvent",
-            in: framework,
-            as: IndigoHIDMessageForScrollEventFn.self
-        )
-    }
-
-    func indigoTargetForScreen() throws -> IndigoHIDTargetForScreenFn {
-        try load()
-        guard let framework else {
-            throw GlidexError.frameworkLoadFailed("SimulatorKit framework not loaded")
-        }
-        return try loader.symbol(named: "IndigoHIDTargetForScreen", in: framework, as: IndigoHIDTargetForScreenFn.self)
     }
 
     private func logClass(_ className: String, selectors: [(String, Bool)]) {

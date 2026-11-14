@@ -20,10 +20,10 @@ struct DirectTouchContact: Equatable, Sendable {
 }
 
 enum TouchMessageBuilder {
-    static func singleTouch(point: CGPoint, screenPointSize: CGSize, direction: TouchDirection) throws -> UnsafeMutableRawPointer {
+    static func singleTouch(point: CGPoint, screenPointSize: CGSize, direction: TouchDirection, target: UInt32) throws -> UnsafeMutableRawPointer {
         var messageSize: Int = 0
         var errorCString: UnsafePointer<CChar>?
-        guard let message = st_create_indigo_touch_message(point, screenPointSize, direction.rawValue, &messageSize, &errorCString) else {
+        guard let message = st_create_indigo_touch_message(point, screenPointSize, direction.rawValue, target, &messageSize, &errorCString) else {
             let message = errorCString.map { String(cString: $0) } ?? "unknown touch builder failure"
             if let errorCString {
                 free(UnsafeMutableRawPointer(mutating: errorCString))
@@ -36,10 +36,10 @@ enum TouchMessageBuilder {
         return message
     }
 
-    static func twoFingerTouch(finger1: CGPoint, finger2: CGPoint, screenPointSize: CGSize, direction: TouchDirection) throws -> UnsafeMutableRawPointer {
+    static func twoFingerTouch(finger1: CGPoint, finger2: CGPoint, screenPointSize: CGSize, direction: TouchDirection, target: UInt32) throws -> UnsafeMutableRawPointer {
         var messageSize: Int = 0
         var errorCString: UnsafePointer<CChar>?
-        guard let message = st_create_indigo_two_finger_touch_message(finger1, finger2, screenPointSize, direction.rawValue, &messageSize, &errorCString) else {
+        guard let message = st_create_indigo_two_finger_touch_message(finger1, finger2, screenPointSize, direction.rawValue, target, &messageSize, &errorCString) else {
             let message = errorCString.map { String(cString: $0) } ?? "unknown two-finger builder failure"
             if let errorCString {
                 free(UnsafeMutableRawPointer(mutating: errorCString))
@@ -52,7 +52,7 @@ enum TouchMessageBuilder {
         return message
     }
 
-    static func directTouch(contacts: [DirectTouchContact], screenPointSize: CGSize) throws -> UnsafeMutableRawPointer {
+    static func directTouch(contacts: [DirectTouchContact], screenPointSize: CGSize, target: UInt32) throws -> UnsafeMutableRawPointer {
         let points = contacts.map(\.point)
         let identifiers = contacts.map(\.identifier)
         let phases = contacts.map { $0.phase.rawValue }
@@ -67,6 +67,7 @@ enum TouchMessageBuilder {
                         phasesBuffer.baseAddress,
                         contacts.count,
                         screenPointSize,
+                        target,
                         &messageSize,
                         &errorCString
                     )

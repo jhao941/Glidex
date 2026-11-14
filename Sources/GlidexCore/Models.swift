@@ -68,4 +68,6 @@ public struct SimulatorTarget: Equatable, Sendable {
 struct ScreenMetrics {
     let pointSize: CGSize
     let scale: Double
+    /// The Indigo HID target that addresses this Simulator's integrated screen.
+    let touchTarget: UInt32
 }

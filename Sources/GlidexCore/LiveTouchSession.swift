@@ -86,7 +86,8 @@ public final class LiveTouchSession: @unchecked Sendable {
             let message = try TouchMessageBuilder.singleTouch(
                 point: point,
                 screenPointSize: metrics.pointSize,
-                direction: direction
+                direction: direction,
+                target: metrics.touchTarget
             )
             logTouchEventIfEnabled(description: description, direction: direction, point: point)
             logMessageIfEnabled(message)

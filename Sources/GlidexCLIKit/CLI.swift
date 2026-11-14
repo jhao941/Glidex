@@ -29,8 +29,6 @@ package struct CLI {
             DevicePrinter.printDevices(devices, logger: logger)
         case let .tap(point):
             try makeInjector().tap(at: point)
-        case let .digitizerTap(point):
-            try makeInjector().digitizerTap(at: point)
         case let .drag(from, to, duration):
             try makeInjector().drag(from: from, to: to, duration: duration)
         case let .liveDrag(from, to, duration):
@@ -44,8 +42,6 @@ package struct CLI {
             try makeInjector().pinch(center: center, scale: scale, duration: duration)
         case .probe:
             try makeInjector().probe()
-        case .swiftProbe:
-            try makeInjector().swiftProbe()
         case let .multitouchProbe(duration, mode, source):
             try makeInjector().multitouchProbe(duration: duration, mode: mode, source: source)
         case let .recordings(command):
@@ -136,10 +132,8 @@ package struct CLI {
     Usage:
       glidex list
       glidex probe
-      glidex swift-probe
       glidex multitouch-probe --duration 10 --source default --mode 0
       glidex tap --x 120 --y 300
-      glidex digitizer-tap --x 120 --y 300
       glidex drag --from 120,300 --to 120,700 --duration 0.5
       glidex live-drag --from 120,300 --to 120,700 --duration 0.5
       glidex pinch --center 200,400 --scale 1.2 --duration 0.5

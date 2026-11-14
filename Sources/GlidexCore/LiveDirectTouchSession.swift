@@ -108,7 +108,11 @@ public final class LiveDirectTouchSession: @unchecked Sendable {
 
     private func send(contacts: [DirectTouchContact], description: String) {
         do {
-            let message = try TouchMessageBuilder.directTouch(contacts: contacts, screenPointSize: metrics.pointSize)
+            let message = try TouchMessageBuilder.directTouch(
+                contacts: contacts,
+                screenPointSize: metrics.pointSize,
+                target: metrics.touchTarget
+            )
             logTouchEventIfEnabled(description: description, contacts: contacts)
             if dumpsHIDMessages {
                 logger.info("message \(TouchMessageBuilder.describe(message))")
