@@ -20,10 +20,9 @@ enum {
     STSecondaryFingerXOffset = STPrimaryFingerXOffset + (STIndigoWirePayloadStride * 2),
     STSecondaryFingerYOffset = STPrimaryFingerYOffset + (STIndigoWirePayloadStride * 2),
     STTouchTargetOffset = offsetof(IndigoMessage, payload.event.touch.field11),
-    STSingleTouchSeedMinimumSize = STPrimaryTouchPayloadOffset + sizeof(IndigoTouch),
+    STSingleTouchSeedMinimumSize = offsetof(IndigoMessage, payload) + (STIndigoWirePayloadStride * 2),
     STTwoFingerMessageMinimumSize = STSecondaryFingerYOffset + sizeof(double),
     STDirectTouchMessageMinimumSize = STTouchTargetOffset + sizeof(uint32_t),
-    STSingleTouchMessageSize = offsetof(IndigoMessage, payload) + (STIndigoWirePayloadStride * 2),
 };
 static STIndigoMessageForMouseNSEventFunc STMouseFactory = NULL;
 static STIndigoMessageForTrackpadEventFunc STTrackpadFactory = NULL;
@@ -37,10 +36,9 @@ _Static_assert(STDigitizerTouchXOffset == 0xDC, "digitizer X offset changed");
 _Static_assert(STDigitizerTouchYOffset == 0xE4, "digitizer Y offset changed");
 _Static_assert(STSecondaryFingerXOffset == 0x17C, "secondary finger X offset changed");
 _Static_assert(STSecondaryFingerYOffset == 0x184, "secondary finger Y offset changed");
-_Static_assert(STSingleTouchSeedMinimumSize == 0xA0, "single-touch seed minimum size changed");
+_Static_assert(STSingleTouchSeedMinimumSize == 0x160, "single-touch seed minimum size changed");
 _Static_assert(STTwoFingerMessageMinimumSize == 0x18C, "two-finger message minimum size changed");
 _Static_assert(STDirectTouchMessageMinimumSize == 0x70, "Direct Touch message minimum size changed");
-_Static_assert(STSingleTouchMessageSize == 0x160, "single-touch message size changed");
 
 typedef const void *STIOHIDEventRef;
 typedef STIOHIDEventRef (*STIOHIDEventCreateDigitizerEventFunc)(
@@ -161,34 +159,6 @@ static STIndigoMessageForMouseNSEventFunc st_lookup_mouse_factory(const char **e
     return STMouseFactory;
 }
 
-static IndigoMessage *st_touch_message_with_payload(const IndigoTouch *payload, size_t *messageSizeOut, const char **errorOut) {
-    IndigoMessage *message = calloc(1, STSingleTouchMessageSize);
-    if (message == NULL) {
-        st_set_error(errorOut, "failed to allocate single-touch Indigo message");
-        return NULL;
-    }
-    message->innerSize = (unsigned int)STIndigoWirePayloadStride;
-    message->eventType = IndigoEventTypeTouch;
-    message->payload.field1 = 0x0000000b;
-    message->payload.timestamp = mach_absolute_time();
-
-    memcpy(&(message->payload.event.touch), payload, sizeof(IndigoTouch));
-
-    char *destination = (char *)&(message->payload);
-    char *source = destination;
-    destination += STIndigoWirePayloadStride;
-    memcpy(destination, source, STIndigoWirePayloadStride);
-
-    IndigoPayload *second = (IndigoPayload *)destination;
-    second->event.touch.field1 = 0x00000001;
-    second->event.touch.field2 = 0x00000002;
-
-    if (messageSizeOut != NULL) {
-        *messageSizeOut = STSingleTouchMessageSize;
-    }
-    return message;
-}
-
 void *st_create_indigo_touch_message(CGPoint point, CGSize screenPointSize, int direction, size_t *messageSizeOut, const char **errorOut) {
     st_reset_builder_outputs(messageSizeOut, errorOut);
     STIndigoMessageForMouseNSEventFunc factory = st_lookup_mouse_factory(errorOut);
@@ -212,23 +182,20 @@ void *st_create_indigo_touch_message(CGPoint point, CGSize screenPointSize, int 
         return NULL;
     }
 
+    // Keep the complete framework-generated mouse and digitizer payloads. Rebuilding
+    // them from IndigoTouch drops fields beyond our partial private-ABI declaration.
     if (!st_write_double(seed, seedSize, STPrimaryFingerXOffset, ratio.x) ||
-        !st_write_double(seed, seedSize, STPrimaryFingerYOffset, ratio.y)) {
+        !st_write_double(seed, seedSize, STPrimaryFingerYOffset, ratio.y) ||
+        !st_write_double(seed, seedSize, STDigitizerTouchXOffset, ratio.x) ||
+        !st_write_double(seed, seedSize, STDigitizerTouchYOffset, ratio.y)) {
         st_set_error(errorOut, "failed to patch single-touch seed coordinates");
         free(seed);
         return NULL;
     }
-
-    IndigoTouch touch = {0};
-    if (!st_copy_message_bytes(seed, seedSize, STPrimaryTouchPayloadOffset, &touch, sizeof(touch))) {
-        st_set_error(errorOut, "failed to copy single-touch seed payload");
-        free(seed);
-        return NULL;
+    if (messageSizeOut != NULL) {
+        *messageSizeOut = seedSize;
     }
-
-    IndigoMessage *message = st_touch_message_with_payload(&touch, messageSizeOut, errorOut);
-    free(seed);
-    return message;
+    return seed;
 }
 
 void *st_create_indigo_two_finger_touch_message(CGPoint finger1, CGPoint finger2, CGSize screenPointSize, int direction, size_t *messageSizeOut, const char **errorOut) {

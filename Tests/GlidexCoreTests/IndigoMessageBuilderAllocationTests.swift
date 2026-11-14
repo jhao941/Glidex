@@ -48,7 +48,11 @@ struct IndigoMessageBuilderAllocationTests {
         defer { free(message) }
 
         #expect(errorCString == nil)
-        #expect(messageSize == singleTouchMessageSize)
+        #expect(messageSize >= singleTouchMessageSize)
+        // Preserve opaque fields in both payloads and any framework extension bytes.
+        #expect(message.load(fromByteOffset: 0xB0, as: UInt8.self) == 0xA5)
+        #expect(message.load(fromByteOffset: 0x150, as: UInt8.self) == 0x5A)
+        #expect(message.load(fromByteOffset: 0x170, as: UInt8.self) == 0xC3)
         #expect(readDouble(from: message, offset: 0x3C) == 0.25)
         #expect(readDouble(from: message, offset: 0x44) == 0.25)
         #expect(readDouble(from: message, offset: 0xDC) == 0.25)
@@ -144,12 +148,15 @@ private let shortMouseFactory: MouseFactory = { _, _, _, _, _, _ in
     calloc(1, 1)
 }
 
-private let singleTouchSeedMinimumSize = 0xA0
 private let singleTouchMessageSize = 0x160
 private let twoFingerMessageMinimumSize = 0x18C
 
 private let singleTouchMouseFactory: MouseFactory = { _, _, _, _, _, _ in
-    calloc(1, singleTouchSeedMinimumSize)
+    guard let message = calloc(1, 0x180) else { return nil }
+    message.storeBytes(of: UInt8(0xA5), toByteOffset: 0xB0, as: UInt8.self)
+    message.storeBytes(of: UInt8(0x5A), toByteOffset: 0x150, as: UInt8.self)
+    message.storeBytes(of: UInt8(0xC3), toByteOffset: 0x170, as: UInt8.self)
+    return message
 }
 
 private let twoFingerMouseFactory: MouseFactory = { _, _, _, _, _, _ in
