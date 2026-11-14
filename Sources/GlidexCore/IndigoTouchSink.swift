@@ -69,6 +69,25 @@ public final class IndigoTouchSink: DeviceAwareTouchSink {
         logger.info("touch sink prepared for device change")
     }
 
+    /// Blocks until every touch this sink has accepted has been submitted to HID. A caller
+    /// that is about to exit needs this: sessions submit on their own queues, so a final
+    /// touch-up can otherwise be lost and leave a contact held down in the Simulator.
+    public func waitUntilIdle() {
+        for session in sessions.values {
+            switch session {
+            case let .single(session):
+                session.waitUntilIdle()
+            case let .twoFinger(session):
+                session.waitUntilIdle()
+            case let .directTouch(session):
+                session.waitUntilIdle()
+            }
+        }
+        reusableSingleSession?.waitUntilIdle()
+        reusableTwoFingerSession?.waitUntilIdle()
+        reusableDirectTouchSession?.waitUntilIdle()
+    }
+
     private func begin(_ snapshot: TouchTransactionSnapshot) {
         guard sessions[snapshot.gestureID] == nil else {
             logger.warn("touch sink ignored duplicate begin gestureID=\(snapshot.gestureID)")

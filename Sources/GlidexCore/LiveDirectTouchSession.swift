@@ -78,6 +78,10 @@ public final class LiveDirectTouchSession: @unchecked Sendable {
         end()
     }
 
+    public func waitUntilIdle() {
+        queue.sync {}
+    }
+
     private func enqueue(_ work: @escaping @Sendable (LiveDirectTouchSession) -> Void) {
         queue.async { work(self) }
     }

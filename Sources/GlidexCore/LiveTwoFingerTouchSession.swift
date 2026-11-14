@@ -73,6 +73,10 @@ public final class LiveTwoFingerTouchSession: @unchecked Sendable {
         end()
     }
 
+    public func waitUntilIdle() {
+        queue.sync {}
+    }
+
     private func enqueue(_ work: @escaping @Sendable (LiveTwoFingerTouchSession) -> Void) {
         queue.async {
             work(self)

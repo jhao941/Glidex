@@ -7,6 +7,8 @@ package protocol SingleTouchSessionDriver: AnyObject, Sendable {
     func update(to point: CGPoint)
     func end(at point: CGPoint?, delay: TimeInterval)
     func cancel()
+    /// Blocks until every touch already handed to the session has been submitted to HID.
+    func waitUntilIdle()
 }
 
 package protocol TwoFingerTouchSessionDriver: AnyObject, Sendable {
@@ -15,6 +17,8 @@ package protocol TwoFingerTouchSessionDriver: AnyObject, Sendable {
     func update(finger1: CGPoint, finger2: CGPoint, delay: TimeInterval)
     func end(finger1: CGPoint?, finger2: CGPoint?, delay: TimeInterval)
     func cancel()
+    /// Blocks until every touch already handed to the session has been submitted to HID.
+    func waitUntilIdle()
 }
 
 package protocol DirectTouchSessionDriver: AnyObject, Sendable {
@@ -23,6 +27,8 @@ package protocol DirectTouchSessionDriver: AnyObject, Sendable {
     func update(contacts: [TouchContactPoint])
     func end(contacts: [TouchContactPoint]?)
     func cancel()
+    /// Blocks until every touch already handed to the session has been submitted to HID.
+    func waitUntilIdle()
 }
 
 extension LiveTouchSession: SingleTouchSessionDriver {}

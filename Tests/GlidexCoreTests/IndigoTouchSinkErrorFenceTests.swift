@@ -132,6 +132,31 @@ struct IndigoTouchSinkErrorFenceTests {
         sink.receive(.end(snapshot(kind: kind, gestureID: thirdGestureID)))
     }
 
+    @Test(
+        "waiting for idle drains both the active session and the one kept for reuse",
+        arguments: TestSessionKind.allCases
+    )
+    @MainActor
+    func waitUntilIdleDrainsActiveAndReusableSessions(kind: TestSessionKind) throws {
+        let factory = FakeTouchSessionFactory()
+        let sink = IndigoTouchSink(
+            sessionFactory: factory.sessionFactory,
+            logger: Logger()
+        )
+        let finishedGestureID = UUID()
+
+        sink.receive(.begin(snapshot(kind: kind, gestureID: finishedGestureID)))
+        sink.receive(.begin(snapshot(kind: kind)))
+        sink.receive(.end(snapshot(kind: kind, gestureID: finishedGestureID)))
+        let reusableSession = try #require(factory.session(kind: kind, at: 0))
+        let activeSession = try #require(factory.session(kind: kind, at: 1))
+
+        sink.waitUntilIdle()
+
+        #expect(reusableSession.waitCount == 1)
+        #expect(activeSession.waitCount == 1)
+    }
+
     @Test("factory failures are delivered only while their attachment generation is current")
     @MainActor
     func factoryFailuresRespectRetirement() {
@@ -252,6 +277,7 @@ private final class FakeTouchSession: SingleTouchSessionDriver,
     private var storedBeginCount = 0
     private var storedUpdateCount = 0
     private var storedEndCount = 0
+    private var storedWaitCount = 0
     private var storedDelays: [TimeInterval] = []
 
     var onError: (@Sendable (String) -> Void)? {
@@ -279,6 +305,8 @@ private final class FakeTouchSession: SingleTouchSessionDriver,
             lock.unlock()
         }
     }
+
+    var waitCount: Int { locked { storedWaitCount } }
 
     var cancelCount: Int {
         lock.lock()
@@ -323,6 +351,7 @@ private final class FakeTouchSession: SingleTouchSessionDriver,
     func begin(contacts: [TouchContactPoint]) { recordBegin() }
     func update(contacts: [TouchContactPoint]) { recordUpdate() }
     func end(contacts: [TouchContactPoint]?) { recordEnd() }
+    func waitUntilIdle() { locked { storedWaitCount += 1 } }
 
     func cancel() {
         lock.lock()

@@ -88,6 +88,8 @@ package struct CLI {
             let store = GestureRecordingStore(directoryURL: directory)
             let stored = try store.load(from: file)
             let sink = IndigoTouchSink(injector: injector, logger: logger)
+            // Replay reports completion as soon as the last event is handed to the sink.
+            defer { sink.waitUntilIdle() }
             try await CLIReplaySession.replay(
                 stored.recording,
                 target: target,
