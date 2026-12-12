@@ -62,6 +62,30 @@ struct ProcessRunnerTests {
         #expect(stdout == Data("process-output".utf8))
     }
 
+    @Test("commands finish while every concurrency pool thread is waiting on one", .timeLimit(.minutes(1)))
+    func finishesWithSaturatedThreadPool() async throws {
+        // Foundation's Process deadlocked here, which hung CI on its few-core machines.
+        let count = ProcessInfo.processInfo.activeProcessorCount * 2
+        let finished = try await withThrowingTaskGroup(of: Int32.self) { group in
+            for _ in 0..<count {
+                group.addTask {
+                    try ProcessRunner.capture("/bin/sh", arguments: ["-c", "sleep 0.1; exit 7"])
+                        .terminationStatus
+                }
+            }
+            return try await group.reduce(into: [Int32]()) { $0.append($1) }
+        }
+
+        #expect(finished == Array(repeating: 7, count: count))
+    }
+
+    @Test("a killed command reports its signal")
+    func reportsTerminatingSignal() throws {
+        let result = try ProcessRunner.capture("/bin/sh", arguments: ["-c", "kill -TERM $$"])
+
+        #expect(result.terminationStatus == SIGTERM)
+    }
+
     @Test("reports stderr when a command exits nonzero")
     func reportsStandardErrorForNonzeroExit() {
         let script = "printf ignored-output; printf process-runner-error >&2; exit 23"

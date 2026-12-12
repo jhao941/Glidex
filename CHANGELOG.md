@@ -18,6 +18,8 @@ All notable changes to Glidex will be documented in this file.
   it from a partial layout.
 - Fix `glidex recordings replay` exiting before the final touch-up was sent,
   which could leave a contact held down in the Simulator.
+- Fix external commands such as `simctl` never returning when every thread in
+  the shared pool was already waiting on one.
 
 ## 0.2.1 - 2026-07-26
 
