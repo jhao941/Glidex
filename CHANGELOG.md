@@ -2,7 +2,7 @@
 
 All notable changes to Glidex will be documented in this file.
 
-## Unreleased
+## 0.2.2 - 2026-12-12
 
 - Decline Simulators running iOS 27 or later with a clear menu bar status and
   CLI error. Simulators running iOS 26 or earlier are unaffected, including
