@@ -18,6 +18,8 @@ All notable changes to Glidex will be documented in this file.
   it from a partial layout.
 - Fix `glidex recordings replay` exiting before the final touch-up was sent,
   which could leave a contact held down in the Simulator.
+- Fix the overlay disappearing behind Device Hub, and input stopping with it,
+  after clicking one of Device Hub's own controls such as Home.
 - Fix external commands such as `simctl` never returning when every thread in
   the shared pool was already waiting on one.
 

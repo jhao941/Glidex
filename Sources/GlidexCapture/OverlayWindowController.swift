@@ -18,6 +18,7 @@ final class OverlayWindowController {
     private var orderingState = OverlayWindowOrderingState()
     private var followsHostOcclusion = false
     private var workspaceObservers: [NSObjectProtocol] = []
+    private var hostClickMonitor: Any?
 
     var onInputDeactivated: (() -> Void)?
     var onMouseDown: ((CapturePoint) -> Void)?
@@ -173,6 +174,15 @@ final class OverlayWindowController {
                 self?.handleActiveSpaceChanged()
             }
         })
+        // Clicking a host that is already active raises its window over the overlay without
+        // any activation notification. Clicks on the overlay itself are not reported here.
+        hostClickMonitor = NSEvent.addGlobalMonitorForEvents(
+            matching: [.leftMouseDown, .leftMouseUp]
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.handleClickOutsideOverlay()
+            }
+        }
     }
 
     func handleHostApplicationActivated(ownerPID: pid_t) {
@@ -180,6 +190,17 @@ final class OverlayWindowController {
             forHostOwnerPID: ownerPID
         ) else { return }
         orderRelativeToHost(presentation)
+        reorderScheduler.schedule(.hostActivationRetry) { [weak self, presentation] in
+            self?.orderRelativeToHost(presentation)
+        }
+    }
+
+    /// Restores the overlay to just above its host. A window covering the host stays in front
+    /// of both, so this is safe for clicks in any application.
+    func handleClickOutsideOverlay() {
+        guard followsHostOcclusion, let presentation = orderingState.current else { return }
+        orderRelativeToHost(presentation)
+        // The host raises its window while handling the click, which can be after this.
         reorderScheduler.schedule(.hostActivationRetry) { [weak self, presentation] in
             self?.orderRelativeToHost(presentation)
         }

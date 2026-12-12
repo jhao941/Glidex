@@ -47,6 +47,28 @@ struct OverlayWindowControllerTests {
         #expect(fixture.panel.isVisible)
     }
 
+    @Test("clicking an already active host restores the overlay above it")
+    func clickOutsideOverlayReordersAboveHost() {
+        let fixture = makeFixture()
+        fixture.controller.setFollowsHostOcclusion(true)
+        fixture.controller.handleClickOutsideOverlay()
+        #expect(fixture.panel.orders.isEmpty)
+
+        fixture.controller.show(
+            frame: CGRect(x: 10, y: 20, width: 300, height: 600),
+            hostWindowNumber: 42,
+            hostOwnerPID: 100
+        )
+        fixture.controller.handleClickOutsideOverlay()
+        fixture.scheduler.runAll()
+        #expect(fixture.panel.orders == Array(repeating: .relative(.above, 42), count: 3))
+
+        fixture.controller.handleClickOutsideOverlay()
+        fixture.controller.hide()
+        fixture.scheduler.runAll()
+        #expect(!fixture.panel.isVisible)
+    }
+
     @Test("hidden preference changes do not order the panel and the next show uses them")
     func hiddenPreferenceChangeWaitsForShow() {
         let fixture = makeFixture()
